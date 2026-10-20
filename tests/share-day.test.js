@@ -28,7 +28,7 @@ t('five rows, none collapsed', model.rows.length === 5 && model.moreCount === 0)
 t('row detail: amount · kcal', model.rows[0].detail === '2 pieces · 200 kcal' && model.rows[3].detail === '1.5 katori · 210 kcal', model.rows[0].detail + ' | ' + model.rows[3].detail);
 t('estimate rows carry ≈ and the Estimate pill', model.rows[2].detail === '1 serving · ≈300 kcal' && model.rows[2].pill === 'Estimate' && model.rows[2].tone === 'estimate');
 t('provenance pills per row', model.rows[0].pill === 'Calculated' && model.rows[1].pill === 'Verified' && model.rows[3].pill === 'Your recipe' && model.rows[4].pill === 'Label');
-t('footer copy', model.footer.line === FOOTER_LINE && model.footer.link === FOOTER_LINK && FOOTER_LINE === 'Numbers, not judgments.' && FOOTER_LINK === 'calibreta.app');
+t('footer copy', model.footer.line === FOOTER_LINE && model.footer.link === FOOTER_LINK && FOOTER_LINE === 'Numbers, not judgments.' && FOOTER_LINK === 'calibreta.fit');
 t('model has exactly the card fields: no name, handle, photo, weight, water, deficit or streak', JSON.stringify(Object.keys(model).sort()) === JSON.stringify(['dateLabel','eaten','footer','macros','moreCount','progress','rows','target'].sort()), Object.keys(model).join(','));
 t('no scoreboard words in any copy the card prints', !JSON.stringify([model.footer, model.rows.map((r) => [r.pill, r.detail])]).match(/streak|deficit|surplus|over target|under target|left/i));
 t('first-share note is the approved line', FIRST_SHARE_NOTE === 'This shares only what’s on the card, nothing else.');
@@ -56,7 +56,7 @@ t('9 entries → "+1 more"', nine.moreCount === 1 && layoutShareCard(nine).moreT
 
 console.log('\n## edges');
 const empty = buildShareCard([], null, null, now);
-t('empty day: 0 eaten, target 0, progress 0, no rows, footer intact', empty.eaten === 0 && empty.target === 0 && empty.progress === 0 && empty.rows.length === 0 && empty.footer.link === 'calibreta.app');
+t('empty day: 0 eaten, target 0, progress 0, no rows, footer intact', empty.eaten === 0 && empty.target === 0 && empty.progress === 0 && empty.rows.length === 0 && empty.footer.link === 'calibreta.fit');
 t('over target clamps progress to 1 (no "over" state on the card)', buildShareCard([{ name: 'x', kcal: 3000, provenance: 'verified' }], null, 2000, now).progress === 1);
 t('formatQty: 1 piece / 2 pieces / 1.5 katori / null', formatQty(1, 'piece') === '1 piece' && formatQty(2, 'piece') === '2 pieces' && formatQty(1.5, 'katori') === '1.5 katori' && formatQty(null, 'g') === null);
 

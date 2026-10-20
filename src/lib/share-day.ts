@@ -13,7 +13,7 @@ export const CARD_H = 1350;   // 4:5
 export const MAX_ROWS = 8;
 
 export const FOOTER_LINE = 'Numbers, not judgments.';
-export const FOOTER_LINK = 'calibreta.app';
+export const FOOTER_LINK = 'calibreta.fit';
 export const FIRST_SHARE_NOTE = 'This shares only what’s on the card, nothing else.';
 
 export type Provenance =

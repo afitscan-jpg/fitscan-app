@@ -506,7 +506,7 @@ export default function PlanScreen() {
             <Icon name="chevL" color={C.ink} size={20} strokeWidth={2} />
           </Pressable>
           <View style={s.headerText}>
-            <Text style={s.title}>Tomorrow's plan</Text>
+            <Text style={s.title}>Tomorrow&apos;s plan</Text>
             <Text style={s.subtitle}>{tomorrowLabel()}</Text>
           </View>
           <Pressable

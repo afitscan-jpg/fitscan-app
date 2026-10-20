@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Animated, Easing } from 'react-native';
 
 /**
@@ -7,7 +7,7 @@ import { Animated, Easing } from 'react-native';
  * Uses the built-in Animated API so it composes with the calorie ring's driver.
  */
 export function useCountUp(value: number, duration = 350): number {
-  const anim = useRef(new Animated.Value(value)).current;
+  const [anim] = useState(() => new Animated.Value(value));   // one instance, created once
   const [display, setDisplay] = useState(value);
 
   useEffect(() => {

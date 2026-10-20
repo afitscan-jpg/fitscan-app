@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -176,7 +176,7 @@ function CalorieRing({ eaten, target }: { eaten: number; target: number }) {
   const diff = target - eaten;
   const over = diff < 0;
 
-  const animOffset = useRef(new Animated.Value(RING_CIRCUM)).current;
+  const [animOffset] = useState(() => new Animated.Value(RING_CIRCUM));   // one instance, created once
   const firstSweep = useRef(true);
   const [reduceMotion, setReduceMotion] = useState(false);
 
@@ -700,10 +700,11 @@ function WaterCard({ glasses, goal, onAdd, adding }: {
 
   function handlePress() {
     if (adding) return;
-    dropScale.value = withSequence(
+    // .set(), not `.value =`: same assignment via Reanimated's setter (compiler-safe).
+    dropScale.set(withSequence(
       withTiming(1.18, { duration: 110, easing: REasing.out(REasing.quad) }),
       withTiming(1, { duration: 130, easing: REasing.out(REasing.quad) }),
-    );
+    ));
     onAdd();
   }
 
@@ -1428,7 +1429,7 @@ const stk = StyleSheet.create({
 function LoadErrorBanner({ onRetry }: { onRetry: () => void }) {
   return (
     <View style={eb.banner}>
-      <Text style={eb.text}>Couldn't load your data.</Text>
+      <Text style={eb.text}>Couldn&apos;t load your data.</Text>
       <Pressable onPress={onRetry} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry loading">
         <Text style={eb.retry}>Tap to retry</Text>
       </Pressable>

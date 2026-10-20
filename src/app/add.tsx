@@ -1052,9 +1052,19 @@ function AiConfirmItem({
   const [kcalDraft, setKcalDraft] = useState(String(displayedKcal));
 
   // Keep drafts in sync when the values change from outside (± buttons, or a
-  // kcal edit rescaling the amount and vice-versa).
-  useEffect(() => { setAmtDraft(String(item.amount)); }, [item.amount]);
-  useEffect(() => { setKcalDraft(String(displayedKcal)); }, [displayedKcal]);
+  // kcal edit rescaling the amount and vice-versa): the React 'adjust state on
+  // prop change' pattern — same end state as the old effects, without the
+  // one-commit lag where a stale draft was painted first.
+  const [syncedAmount, setSyncedAmount] = useState(item.amount);
+  if (syncedAmount !== item.amount) {
+    setSyncedAmount(item.amount);
+    setAmtDraft(String(item.amount));
+  }
+  const [syncedKcal, setSyncedKcal] = useState(displayedKcal);
+  if (syncedKcal !== displayedKcal) {
+    setSyncedKcal(displayedKcal);
+    setKcalDraft(String(displayedKcal));
+  }
 
   function commitAmt() {
     const parsed = isPiece ? parseFloat(amtDraft) : parseInt(amtDraft, 10);

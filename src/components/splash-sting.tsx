@@ -38,8 +38,8 @@ const AnimatedG = RNAnimated.createAnimatedComponent(G);
 const cbOut = Easing.bezier(0.2, 0.7, 0.2, 1);
 
 export function SplashSting({ onDone }: { onDone: () => void }) {
-  const arcDraw = useRef(new RNAnimated.Value(0)).current;       // 0 → 1 draws the arc
-  const needleAngle = useRef(new RNAnimated.Value(-42)).current; // -42° → 0° needle sweep
+  const [arcDraw] = useState(() => new RNAnimated.Value(0));       // 0 → 1 draws the arc
+  const [needleAngle] = useState(() => new RNAnimated.Value(-42)); // -42° → 0° needle sweep
   const textT = useSharedValue(0);             // wordmark/tagline reveal (Reanimated)
   const overlay = useSharedValue(1);           // whole-screen cross-fade (Reanimated)
   const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
@@ -82,10 +82,11 @@ export function SplashSting({ onDone }: { onDone: () => void }) {
     // Jump the mark to its finished state and fade out fast.
     arcDraw.setValue(1);
     needleAngle.setValue(0);
-    textT.value = 1;
-    overlay.value = withTiming(0, { duration: 180 }, (fin) => {
+    // .set(), not `.value =`: same assignment via Reanimated's setter (compiler-safe).
+    textT.set(1);
+    overlay.set(withTiming(0, { duration: 180 }, (fin) => {
       if (fin) runOnJS(finish)();
-    });
+    }));
   };
 
   const overlayStyle = useAnimatedStyle(() => ({ opacity: overlay.value }));

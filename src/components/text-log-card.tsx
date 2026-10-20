@@ -205,7 +205,7 @@ export function TextLogCard({
   const [result, setResult] = useState<TextLogResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
-  const micPulse = useRef(new Animated.Value(1)).current;
+  const [micPulse] = useState(() => new Animated.Value(1));
   const inputRef = useRef<TextInput>(null);
 
   // A REAL log happened only when the response actually resolved items. A zero-item

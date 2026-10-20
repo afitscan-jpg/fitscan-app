@@ -60,14 +60,16 @@ export function AnimatedPressable({
   return (
     <AP
       disabled={disabled}
+      // .set(), not `.value =`: the same assignment through Reanimated's setter,
+      // which the React Compiler's immutability rule accepts in a handler.
       onPressIn={(e) => {
-        if (!reduce) scale.value = withTiming(pressedScale, { duration: 150, easing: CB_OUT });
-        press.value = withTiming(0.9, { duration: 150, easing: CB_OUT });
+        if (!reduce) scale.set(withTiming(pressedScale, { duration: 150, easing: CB_OUT }));
+        press.set(withTiming(0.9, { duration: 150, easing: CB_OUT }));
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        if (!reduce) scale.value = withSpring(1, CB_SPRING);
-        press.value = withTiming(1, { duration: 180, easing: CB_OUT });
+        if (!reduce) scale.set(withSpring(1, CB_SPRING));
+        press.set(withTiming(1, { duration: 180, easing: CB_OUT }));
         onPressOut?.(e);
       }}
       style={[style, aStyle]}

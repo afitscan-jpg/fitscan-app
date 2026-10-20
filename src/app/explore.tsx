@@ -214,33 +214,45 @@ export default function NewsScreen() {
   const [error, setError] = useState(false);
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('all');
 
-  const fetchNews = useCallback(async (category: CategoryKey, isRefresh = false) => {
-    if (!isRefresh) setLoading(true);
-    setError(false);
-    try {
-      const apiUrl = process.env.EXPO_PUBLIC_API_URL;
-      if (!apiUrl) throw new Error('No API URL configured');
-      let url = `${apiUrl}/news?limit=30`;
-      if (category !== 'all') url += `&category=${category}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Status ${res.status}`);
-      const data: { articles: Article[] } = await res.json();
-      setArticles(data.articles ?? []);
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+  // The "now loading" / "error cleared" state moves to the moments that cause a
+  // fetch (initial state, the category chip, pull-to-refresh) instead of being
+  // set inside the effect: same visible states, and the loading flag flips in
+  // the same commit as the category rather than one commit later.
+  // A promise chain, not async/await: every setState sits in a .then / .catch /
+  // .finally callback (a missing API URL rejects instead of throwing), so the
+  // mount effect sets no state synchronously. Same outcomes in the same order.
+  const fetchNews = useCallback((category: CategoryKey) => {
+    const apiUrl = process.env.EXPO_PUBLIC_API_URL;
+    let url = `${apiUrl}/news?limit=30`;
+    if (category !== 'all') url += `&category=${category}`;
+    return (apiUrl ? fetch(url) : Promise.reject(new Error('No API URL configured')))
+      .then((res) => {
+        if (!res.ok) throw new Error(`Status ${res.status}`);
+        return res.json() as Promise<{ articles: Article[] }>;
+      })
+      .then((data) => { setArticles(data.articles ?? []); })
+      .catch(() => { setError(true); })
+      .finally(() => {
+        setLoading(false);
+        setRefreshing(false);
+      });
   }, []);
 
   useEffect(() => {
     fetchNews(activeCategory);
   }, [activeCategory, fetchNews]);
 
+  function selectCategory(key: CategoryKey) {
+    if (key === activeCategory) return;
+    setActiveCategory(key);
+    setLoading(true);
+    setError(false);
+  }
+
   function handleRefresh() {
     setRefreshing(true);
-    fetchNews(activeCategory, true);
+    setError(false);
+    fetchNews(activeCategory);
   }
 
   return (
@@ -264,7 +276,7 @@ export default function NewsScreen() {
             <AnimatedPressable
               key={cat.key}
               style={[s.catPill, activeCategory === cat.key && s.catPillOn]}
-              onPress={() => setActiveCategory(cat.key)}
+              onPress={() => selectCategory(cat.key)}
             >
               <Text style={[s.catLabel, activeCategory === cat.key && s.catLabelOn]}>
                 {cat.label}
@@ -294,7 +306,7 @@ export default function NewsScreen() {
             </>
           ) : error ? (
             <View style={s.center}>
-              <Text style={s.emptyTitle}>Couldn't load news</Text>
+              <Text style={s.emptyTitle}>Couldn&apos;t load news</Text>
               <Text style={s.emptySub}>Pull down to refresh.</Text>
             </View>
           ) : articles.length === 0 ? (

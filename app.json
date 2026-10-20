@@ -80,7 +80,7 @@
           "widgets": [
             {
               "name": "CalibretaToday",
-              "label": "Calibreta \u2014 Today",
+              "label": "Calibreta — Today",
               "description": "Today's calories at a glance, with one-tap Log and Scan.",
               "minWidth": "180dp",
               "minHeight": "110dp",
@@ -92,7 +92,10 @@
             }
           ]
         }
-      ]
+      ],
+      "expo-image",
+      "expo-web-browser",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -85,8 +85,9 @@ function WeightChart({ logs, target }: { logs: WeightLog[]; target: number | nul
   // WEIGHT log-success: the trend line draws on (strokeDashoffset) and the latest
   // point drops in. NOTE: this chart is a line chart, not a gauge — the spec's
   // "needle sweep" has no target here, so it's intentionally omitted.
-  const draw = useRef(new RNAnimated.Value(reduced ? 1 : 0)).current;
-  const dot = useRef(new RNAnimated.Value(reduced ? 1 : 0)).current;
+  // Lazy state, not useRef(...).current: same single instance, same initial value.
+  const [draw] = useState(() => new RNAnimated.Value(reduced ? 1 : 0));
+  const [dot] = useState(() => new RNAnimated.Value(reduced ? 1 : 0));
 
   const geom = useMemo(() => {
     if (width <= 0 || logs.length === 0) return null;

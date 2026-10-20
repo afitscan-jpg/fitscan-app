@@ -157,8 +157,15 @@ function NumberField({
   decimal?: boolean;
   unit?: string;
 }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => { setDraft(value ? String(value) : ''); }, [value]);
+  const [draft, setDraft] = useState(value ? String(value) : '');
+  // Follow `value` when it changes from outside (the ± buttons): the React
+  // 'adjust state on prop change' pattern, same end state as the old effect
+  // without the one-commit lag of a stale draft.
+  const [syncedValue, setSyncedValue] = useState(value);
+  if (syncedValue !== value) {
+    setSyncedValue(value);
+    setDraft(value ? String(value) : '');
+  }
 
   const clamp = (n: number) => Math.max(min, Math.min(max, decimal ? Math.round(n * 10) / 10 : Math.round(n)));
 
@@ -541,8 +548,10 @@ const CHECK_TICK = 19;               // ~length of the tick path
 
 function AnimatedCheck() {
   const reduced = useReducedMotion();
-  const circle = useRef(new RNAnimated.Value(reduced ? 1 : 0)).current;
-  const tick = useRef(new RNAnimated.Value(reduced ? 1 : 0)).current;
+  // Lazy state, not useRef(...).current: the same single instance with the same
+  // initial value, created once, without reading a ref during render (lint).
+  const [circle] = useState(() => new RNAnimated.Value(reduced ? 1 : 0));
+  const [tick] = useState(() => new RNAnimated.Value(reduced ? 1 : 0));
   useEffect(() => {
     if (reduced) return;
     RNAnimated.timing(circle, { toValue: 1, duration: 320, easing: RNEasing.out(RNEasing.cubic), useNativeDriver: false }).start();

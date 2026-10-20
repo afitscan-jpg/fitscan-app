@@ -90,24 +90,28 @@ export default function ProgressPhotosScreen() {
   // Compare selection (up to two photo ids).
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
-  const load = useCallback(async () => {
-    try {
-      setPhotos(await listPhotos());
-    } catch {
-      // Local read failure — show empty rather than crash.
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // A promise chain rather than async/await: every setState sits in a .then /
+  // .finally callback, so calling load() from the mount effect sets no state
+  // synchronously. Same result, same order, same catch-as-empty behaviour.
+  const load = useCallback(
+    () =>
+      listPhotos()
+        .then((rows) => { setPhotos(rows); })
+        .catch(() => {
+          // Local read failure — show empty rather than crash.
+        })
+        .finally(() => { setLoading(false); }),
+    [],
+  );
 
   useEffect(() => { load(); }, [load]);
 
-  // Default the compare pair to oldest + newest the first time there are 2+.
-  useEffect(() => {
-    if (tab === 'compare' && compareIds.length === 0 && photos.length >= 2) {
-      setCompareIds([photos[photos.length - 1].id, photos[0].id]);
-    }
-  }, [tab, photos, compareIds.length]);
+  // Default the compare pair to oldest + newest the first time there are 2+:
+  // the React 'adjust state during render' pattern (guarded, so it runs once
+  // per transition), same end state as the old effect without the extra commit.
+  if (tab === 'compare' && compareIds.length === 0 && photos.length >= 2) {
+    setCompareIds([photos[photos.length - 1].id, photos[0].id]);
+  }
 
   // ── Permission + picking ────────────────────────────────────────────────────
 

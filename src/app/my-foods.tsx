@@ -380,13 +380,12 @@ function Sheet({ visible, title, subtitle, children, footer, onClose }: {
 }) {
   const { height: winH } = useWindowDimensions();
   const [topH, setTopH] = useState(0);
-  const [contentH, setContentH] = useState(0);
-  const [footerH, setFooterH] = useState(0);
+  const [contentH, setContentH] = useState(0);   // includes the footer padding from KeyboardSheet
   const needed = contentH > 0 ? 16 + topH + 12 + contentH : 0;
   const sheetH = pickSheetHeight(needed, winH, 6);
   return (
     <KeyboardSheet visible={visible} onClose={onClose}>
-      {({ maxHeight }) => (
+      {({ maxHeight, onFooterLayout, contentPaddingBottom }) => (
       <View style={f.overlay}>
         <Pressable style={f.overlayTap} onPress={onClose} />
         <View style={[f.sheet, { height: Math.min(sheetH, maxHeight) }]}>
@@ -399,10 +398,11 @@ function Sheet({ visible, title, subtitle, children, footer, onClose }: {
             <Text style={f.subtitle}>{subtitle}</Text>
           </View>
           <View style={f.scrollWrap}>
-            <ScrollView style={f.flex} contentContainerStyle={{ paddingBottom: footerH + 12 }} onContentSizeChange={(_w, h) => setContentH(h)} keyboardShouldPersistTaps="handled">
+            {/* Pads by the pinned footer (KeyboardSheet: height + inset + gap, c512b68). */}
+            <ScrollView style={f.flex} contentContainerStyle={{ paddingBottom: contentPaddingBottom }} onContentSizeChange={(_w, h) => setContentH(h)} keyboardShouldPersistTaps="handled">
               {children}
             </ScrollView>
-            <View style={f.footer} onLayout={(e) => setFooterH(e.nativeEvent.layout.height)}>{footer}</View>
+            <View style={f.footer} onLayout={onFooterLayout}>{footer}</View>
           </View>
         </View>
       </View>

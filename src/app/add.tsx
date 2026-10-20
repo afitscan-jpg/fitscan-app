@@ -166,16 +166,17 @@ export default function AddFoodScreen() {
   const stageTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [aiSheet,     setAiSheet]     = useState<AiSheet | null>(null);
   // Photo sheet sizing — see sheet-snap.ts for why the sheet gets a DEFINITE
-  // height. Three measurements: the chrome above the list, the list's content,
-  // and the pinned footer (which overlays the list, so the list pads by it).
+  // height. Two measurements here: the chrome above the list and the list's
+  // content. The pinned footer (which overlays the list) is measured by
+  // KeyboardSheet, which also hands back the padding the list needs — the
+  // c512b68 fix, now owned by the wrapper so every pinned-footer sheet has it.
   const { height: winH } = useWindowDimensions();
   const [aiTopH,     setAiTopH]     = useState(0);
   const [aiContentH, setAiContentH] = useState(0);
-  const [aiFooterH,  setAiFooterH]  = useState(0);
   const AI_SHEET_PAD_TOP = 16;    // aiSheetOuter paddingTop
   const AI_LIST_GAP = 12;         // aiScrollWrap marginTop
-  // aiContentH already includes the list's bottom padding (= footer height), so
-  // the footer is not added again here.
+  // aiContentH already includes the list's bottom padding (footer + inset +
+  // gap, from KeyboardSheet), so the footer is not added again here.
   const aiNeededH = aiContentH > 0 ? AI_SHEET_PAD_TOP + aiTopH + AI_LIST_GAP + aiContentH : 0;
   const aiSheetH = pickSheetHeight(aiNeededH, winH, aiSheet?.items.length ?? 0);
   const [aiLogging,    setAiLogging]    = useState(false);
@@ -841,7 +842,7 @@ export default function AddFoodScreen() {
 
       {/* AI confirm sheet — its rows hold editable numbers, so it lifts with the keyboard */}
       <KeyboardSheet visible={aiSheet !== null} onClose={() => { if (!aiLogging) closeAiSheet(); }}>
-        {({ maxHeight }) => (
+        {({ maxHeight, onFooterLayout, footerHeight, contentPaddingBottom }) => (
         <Pressable style={s.overlay} onPress={() => { if (!aiLogging) closeAiSheet(); }}>
           <Pressable style={[s.aiSheetOuter, { height: Math.min(aiSheetH, maxHeight) }]} onPress={() => undefined}>
             <View onLayout={(e) => setAiTopH(e.nativeEvent.layout.height)}>
@@ -868,9 +869,9 @@ export default function AddFoodScreen() {
             <ScrollView
               style={s.aiSheetScroll}
               // The footer is pinned OVER the bottom of this list, so the list
-              // pads by the footer's measured height: scrolled to the end, the
-              // TOTAL sits fully above "Log all", never beneath it.
-              contentContainerStyle={[s.aiScrollContent, { paddingBottom: aiFooterH + 12 }]}
+              // pads by it (KeyboardSheet: footer height + inset + gap, c512b68):
+              // scrolled to the end, the TOTAL sits fully above "Log all".
+              contentContainerStyle={[s.aiScrollContent, { paddingBottom: contentPaddingBottom }]}
               onContentSizeChange={(_w, h) => setAiContentH(h)}
               showsVerticalScrollIndicator
               keyboardShouldPersistTaps="handled"
@@ -955,12 +956,12 @@ export default function AddFoodScreen() {
               <LinearGradient
                 pointerEvents="none"
                 colors={['rgba(255,255,255,0)', C.card]}
-                style={[s.aiScrollFade, { bottom: aiFooterH }]}
+                style={[s.aiScrollFade, { bottom: footerHeight }]}
               />
             ) : null}
 
             {/* Pinned footer: absolute over the list's bottom edge, opaque, measured. */}
-            <View style={s.aiFooter} onLayout={(e) => setAiFooterH(e.nativeEvent.layout.height)}>
+            <View style={s.aiFooter} onLayout={onFooterLayout}>
             <AnimatedPressable
               style={[
                 s.aiLogBtn,

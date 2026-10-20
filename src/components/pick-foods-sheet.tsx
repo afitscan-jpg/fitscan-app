@@ -58,8 +58,7 @@ export function PickFoodsSheet({ visible, title, subtitle, foods, primaryLabel, 
 
   const { height: winH } = useWindowDimensions();
   const [topH, setTopH] = useState(0);
-  const [contentH, setContentH] = useState(0);
-  const [footerH, setFooterH] = useState(0);
+  const [contentH, setContentH] = useState(0);   // includes the footer padding from KeyboardSheet
   const needed = contentH > 0 ? 16 + topH + 12 + contentH : 0;
   const sheetH = pickSheetHeight(needed, winH, foods.length);
 
@@ -118,7 +117,7 @@ export function PickFoodsSheet({ visible, title, subtitle, foods, primaryLabel, 
       onClose={() => { if (!busy) onClose(); }}
       onShown={() => { if (nameOnTop) nameRef.current?.focus(); }}
     >
-      {({ maxHeight }) => (
+      {({ maxHeight, onFooterLayout, contentPaddingBottom }) => (
       <Pressable style={s.overlay} onPress={() => { if (!busy) onClose(); }}>
         <Pressable style={[s.sheet, { height: Math.min(sheetH, maxHeight) }]} onPress={() => undefined}>
           <View onLayout={(e) => setTopH(e.nativeEvent.layout.height)}>
@@ -136,7 +135,8 @@ export function PickFoodsSheet({ visible, title, subtitle, foods, primaryLabel, 
           <View style={s.scrollWrap}>
             <ScrollView
               style={s.scroll}
-              contentContainerStyle={{ paddingBottom: footerH + 12 }}
+              // Pads by the pinned footer (KeyboardSheet: height + inset + gap, c512b68).
+              contentContainerStyle={{ paddingBottom: contentPaddingBottom }}
               onContentSizeChange={(_w, h) => setContentH(h)}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator
@@ -172,7 +172,7 @@ export function PickFoodsSheet({ visible, title, subtitle, foods, primaryLabel, 
               {!nameOnTop ? nameField : null}
             </ScrollView>
 
-            <View style={s.footer} onLayout={(e) => setFooterH(e.nativeEvent.layout.height)}>
+            <View style={s.footer} onLayout={onFooterLayout}>
               {error ? <Text style={s.error}>{error}</Text> : null}
               <Text style={s.total}>
                 {selected.length} item{selected.length === 1 ? '' : 's'} · {total} kcal

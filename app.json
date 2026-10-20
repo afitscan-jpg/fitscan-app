@@ -70,7 +70,9 @@
       [
         "expo-notifications",
         {
-          "color": "#4C7C63"
+          "icon": "./assets/images/adaptive-icon-monochrome.png",
+          "color": "#4C7C63",
+          "defaultChannel": "reminders"
         }
       ],
       "expo-audio",
@@ -80,7 +82,7 @@
           "widgets": [
             {
               "name": "CalibretaToday",
-              "label": "Calibreta \u2014 Today",
+              "label": "Calibreta — Today",
               "description": "Today's calories at a glance, with one-tap Log and Scan.",
               "minWidth": "180dp",
               "minHeight": "110dp",
@@ -92,7 +94,8 @@
             }
           ]
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true,

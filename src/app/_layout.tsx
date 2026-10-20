@@ -10,6 +10,8 @@ import {
   Inter_600SemiBold,
 } from '@expo-google-fonts/inter';
 import { useFonts } from 'expo-font';
+import * as Notifications from 'expo-notifications';
+import { router } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
@@ -23,7 +25,7 @@ import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
 import { C } from '@/constants/theme';
 import { getProfile } from '@/lib/db';
 import { initFeedback } from '@/lib/feedback';
-import { onRemindersAppActive } from '@/lib/reminders';
+import { onRemindersAppActive, REMINDER_DATA_KEY, REMINDER_TAP_HREF } from '@/lib/reminders';
 import { noteAppOpened } from '@/lib/review-prompt';
 import { ensureSession } from '@/lib/supabase';
 
@@ -96,8 +98,9 @@ export default function RootLayout() {
     }
   }, [fontsLoaded, appState]);
 
-  // Local reminders: resolve auto-pause + reschedule (with suppression) once the
-  // session is ready and again on every foreground. Never blocks or throws.
+  // Local reminders: resolve auto-pause + rebuild the schedule (skips, times,
+  // timezone) once the session is ready and again on every foreground. Never
+  // blocks or throws.
   useEffect(() => {
     if (appState !== 'ready') return;
     void onRemindersAppActive();
@@ -106,6 +109,15 @@ export default function RootLayout() {
     });
     return () => sub.remove();
   }, [appState]);
+
+  // Tapping a reminder opens the Log tab — covers a cold start (the response is
+  // delivered once the app is ready) and a warm tap alike.
+  const lastResponse = Notifications.useLastNotificationResponse();
+  useEffect(() => {
+    if (appState !== 'ready' || !lastResponse) return;
+    const data = lastResponse.notification.request.content.data as Record<string, unknown> | undefined;
+    if (data && data[REMINDER_DATA_KEY]) router.navigate(REMINDER_TAP_HREF as never);
+  }, [appState, lastResponse]);
 
   if (!fontsLoaded || appState === 'loading') {
     return (

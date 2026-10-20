@@ -23,7 +23,8 @@ export type IconName =
   | 'refresh'
   | 'star'
   | 'bookmark'
-  | 'dumbbell';
+  | 'dumbbell'
+  | 'share';
 
 interface IconProps {
   name: IconName;
@@ -190,6 +191,14 @@ export function Icon({ name, color = '#16241D', size = 22, strokeWidth = 1.75 }:
           <Path d="M6.5 6.5l11 11" {...p} />
           <Path d="M21 21l-1.5-1.5M4.5 4.5L3 3" {...p} />
           <Path d="M18.5 15.5l3-3-3-3-3 3M8.5 5.5l-3 3 3 3 3-3" {...p} />
+        </Svg>
+      );
+    case 'share':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M12 3v12" {...p} />
+          <Path d="M8 7l4-4 4 4" {...p} />
+          <Path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" {...p} />
         </Svg>
       );
     default:

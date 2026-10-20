@@ -14,16 +14,21 @@ below is checked against the app at app `main` `ded0ecf` and the deployed backen
 | Category | Health & Fitness |
 | Tags | Calorie counter, Food diary, Nutrition, Weight tracker |
 | Contact email | afitscan@gmail.com |
-| Privacy policy URL | https://fitscan-backend.onrender.com/privacy |
-| Terms URL (optional field) | https://fitscan-backend.onrender.com/terms |
-| Account deletion URL (Data safety form) | https://fitscan-backend.onrender.com/delete-account |
-| Website | none yet (leave blank or use the privacy URL) |
+| Contact website | https://calibreta.fit |
+| Privacy policy URL | https://calibreta.fit/privacy |
+| Terms URL (optional field) | https://calibreta.fit/terms |
+| Account deletion URL (Data safety form) | https://calibreta.fit/delete-account |
+
+**Domain:** calibreta.fit is registered but not yet pointed anywhere. Before submission,
+point it (or at least `/privacy`, `/terms`, `/delete-account`) at the Render pages —
+a redirect to `https://fitscan-backend.onrender.com/<path>` is enough. Play fetches the
+privacy URL during review; an unresolved domain fails the listing.
 
 ## Short description (≤ 80)
 
 `Honest calorie tracking for Indian food. Scan, speak or snap. No sign-up.` (73 chars)
 
-## Full description (≤ 4000; 2629 chars)
+## Full description (≤ 4000; 2634 chars)
 
 ```
 Calibreta is a calorie and food log built for how people in India actually eat, and built to be honest about numbers.
@@ -57,7 +62,7 @@ Calibreta gives estimates for general wellness. It is not a medical device, does
 
 Free to use with a daily allowance of AI-assisted logs; barcode scanning, manual logging and your own foods are always free. Paid plans are not yet available.
 
-Built in India. Questions: afitscan@gmail.com
+Built in India. calibreta.fit · afitscan@gmail.com
 ```
 
 ## App content answers

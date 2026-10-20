@@ -17,7 +17,7 @@ the "collected" disclosure, which this does.
 |---|---|
 | Does your app collect or share any of the required user data types? | **Yes** |
 | Is all of the user data collected by your app encrypted in transit? | **Yes** (HTTPS to Render and Supabase; Supabase client uses TLS) |
-| Do you provide a way for users to request that their data is deleted? | **Yes** — in app: Settings → Delete account (calls `DELETE /me`, removes every row); web: https://fitscan-backend.onrender.com/delete-account (instructions plus email fallback) |
+| Do you provide a way for users to request that their data is deleted? | **Yes** — in app: Settings → Delete account (calls `DELETE /me`, removes every row); web: https://calibreta.fit/delete-account once the domain points at the Render page (today: https://fitscan-backend.onrender.com/delete-account) |
 | Have you committed to follow the Play Families policy? | No (not for children) |
 | Has your app been independently validated against a global security standard (MASA)? | No |
 

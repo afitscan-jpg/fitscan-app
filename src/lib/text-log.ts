@@ -50,6 +50,33 @@ export interface TextLogItem {
   /** Honest prompt for a held item, e.g. "500 pieces of Roti is about 59,800
    *  kcal — did you mean 5?". Rendered verbatim. */
   clarification?: string | null;
+  /** Which published table the number came from ("usda", "cofid", "off"…)
+   *  and its exact credit line — shown when the badge is tapped. */
+  source?: string | null;
+  attribution?: string | null;
+  /** The typed word is ambiguous ("aloo bhaji": fritter or sabzi?). Nothing
+   *  was logged for it; the card shows the options as chips. An option with
+   *  no canonical_food_id has no registry row — it logs as an estimate. */
+  question?: TextLogQuestion | null;
+}
+
+export interface TextLogQuestion {
+  term: string;
+  question: string;
+  options: { label: string; canonical_food_id: string | null; name: string | null }[];
+}
+
+/** The chips for a question: one per option that has a registry row, plus a
+ *  single "Something else" (an estimate) when any option has none — or when
+ *  none resolved at all, so the user is never left with no way forward. */
+export function questionChips(q: TextLogQuestion): {
+  choices: { label: string; canonicalFoodId: string }[];
+  other: boolean;
+} {
+  const choices = q.options
+    .filter((o) => !!o.canonical_food_id)
+    .map((o) => ({ label: o.label, canonicalFoodId: o.canonical_food_id as string }));
+  return { choices, other: choices.length === 0 || q.options.some((o) => !o.canonical_food_id) };
 }
 
 export interface TextLogTotal {
@@ -187,11 +214,17 @@ export async function confirmLogItem(opts: {
   return out;
 }
 
-export async function logTextFood(text: string, meal: string): Promise<TextLogResponse> {
+export async function logTextFood(
+  text: string,
+  meal: string,
+  opts: { skipQuestions?: boolean } = {},
+): Promise<TextLogResponse> {
   const res = await authFetch('/log/text', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, meal, date: localDate() }),
+    // skip_questions: the user already answered "something else" — estimate
+    // the word instead of asking again.
+    body: JSON.stringify({ text, meal, date: localDate(), skip_questions: opts.skipQuestions === true }),
   });
   if (!res.ok) throw new TextLogRequestError(res.status, 'log/text');
   const data = (await res.json()) as unknown;

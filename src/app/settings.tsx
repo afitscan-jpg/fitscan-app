@@ -370,6 +370,18 @@ export default function SettingsScreen() {
                 <Icon name="arrow" color={C.inkDim} size={18} strokeWidth={2} />
               </Pressable>
 
+              <Text style={s.eyebrow}>Data</Text>
+              <Pressable
+                style={({ pressed }) => [s.actionBtn, s.linkRow, pressed && s.pressed]}
+                onPress={() => router.push('/data-sources' as never)}
+              >
+                <View style={s.linkText}>
+                  <Text style={s.actionText}>Data sources</Text>
+                  <Text style={s.actionSub}>Where each number comes from, and what the badges mean</Text>
+                </View>
+                <Icon name="arrow" color={C.inkDim} size={18} strokeWidth={2} />
+              </Pressable>
+
               <Text style={s.eyebrow}>Notifications</Text>
               <Pressable
                 style={({ pressed }) => [s.actionBtn, s.linkRow, pressed && s.pressed]}

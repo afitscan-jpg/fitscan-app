@@ -9,6 +9,7 @@ import { SourceSheet } from '@/components/source-sheet';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import { PaywallError } from '@/lib/api';
 import { mealTypeForNow, type MealType } from '@/lib/db';
+import { mealTotal, type MealTotalRow } from '@/lib/format-total';
 import {
   confirmLogItem,
   logTextFood,
@@ -168,7 +169,8 @@ function QuestionRow({
   item: TextLogItem;
   question: TextLogQuestion;
   meal: MealType;
-  onLogged: () => void;
+  /** The row now in the diary, so the card can re-total the meal. */
+  onLogged: (row: MealTotalRow) => void;
 }) {
   const [busy, setBusy]       = useState<string | null>(null);
   const [done, setDone]       = useState<string | null>(null);
@@ -183,10 +185,10 @@ function QuestionRow({
     setBusy(label);
     setError(null);
     try {
-      await confirmLogItem({ canonicalFoodId: id, qty: item.qty, unit: item.unit, meal, confirmed });
+      const res = await confirmLogItem({ canonicalFoodId: id, qty: item.qty, unit: item.unit, meal, confirmed });
       setHeld(null);
-      setDone(cap(label));
-      onLogged();
+      setDone(res.item ? `${cap(label)} · ${res.item.display_kcal}` : cap(label));
+      onLogged({ kcal: res.item?.kcal ?? null, provenance: res.item?.provenance ?? null, band: res.item?.band ?? null });
     } catch (e) {
       if (e instanceof NeedsConfirmationError) setHeld({ id, label, prompt: e.clarification });
       else setError(messageForLogError(e));
@@ -204,7 +206,7 @@ function QuestionRow({
       const first = res.items[0];
       if (res.logged || (res.food_log_ids?.length ?? 0) > 0) {
         setDone(first ? `${first.display_kcal} · ${first.badge}` : 'Logged');
-        onLogged();
+        onLogged(first ?? { kcal: null });
       } else {
         setError(first?.clarification ?? 'Could not estimate that — try typing it with an amount.');
       }
@@ -359,8 +361,12 @@ export function TextLogCard({
   // it must not lock the card. Gate the "logged" behaviour on this, never on
   // `result` alone (that wedged the form: button stuck on "Logged", no way to retry).
   const logged = !!result && result.items.length > 0;
-  // Ask-word chips logged since this result came back (shows "Done").
-  const [answered, setAnswered] = useState(0);
+  // Rows logged by ask-word chips since this result came back, by item index.
+  // The server's total never saw them, so once any exists the card re-totals.
+  const [answered, setAnswered] = useState<Record<number, MealTotalRow>>({});
+  const total = result && Object.keys(answered).length > 0
+    ? mealTotal(result.items.map((it, i) => answered[i] ?? it))
+    : null;
 
   // Is there anything to clear? Drives the reset button's enabled state. Held
   // items live inside `result`, so a non-null result counts (zero-item, held, or
@@ -431,7 +437,7 @@ export function TextLogCard({
     try {
       const res = await logTextFood(t, meal);
       setResult(res);
-      setAnswered(0);
+      setAnswered({});
     } catch (e) {
       if (e instanceof PaywallError) onPaywall(e);
       // Every other failure names its class: refusal (the server's own words),
@@ -451,7 +457,7 @@ export function TextLogCard({
   function handleDone() {
     setText('');
     setResult(null);
-    setAnswered(0);
+    setAnswered({});
     setError(null);
     setMeal(mealTypeForNow());
     onLogged?.();
@@ -466,7 +472,7 @@ export function TextLogCard({
     if (loading) return;
     setText('');
     setResult(null);
-    setAnswered(0);
+    setAnswered({});
     setError(null);
     // Focus after the clear commits. rAF, not an animation — reduced-motion-safe.
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -584,7 +590,7 @@ export function TextLogCard({
                   meal={meal}
                   // Not onLogged: that leaves the screen, and other words may still be asked.
                   // The diary signal already fired inside confirmLogItem / logTextFood.
-                  onLogged={() => setAnswered((n) => n + 1)}
+                  onLogged={(row) => setAnswered((a) => ({ ...a, [i]: row }))}
                 />
               ) : item.requires_confirmation ? (
                 <HeldRow
@@ -602,12 +608,12 @@ export function TextLogCard({
           <View style={s.totalRow}>
             <Text style={s.totalLabel}>{cap(result.meal)} total</Text>
             {/* total.display is pre-formatted — render verbatim. */}
-            <Text style={s.totalValue}>{result.total.display}</Text>
+            <Text style={s.totalValue}>{total ? total.display : result.total.display}</Text>
           </View>
 
-          {result.total.unverified_items > 0 ? (
+          {(total ? total.notCounted : result.total.unverified_items) > 0 ? (
             <Text style={s.unverified}>
-              {result.total.unverified_items} item(s) couldn&apos;t be verified
+              {total ? total.notCounted : result.total.unverified_items} item(s) couldn&apos;t be verified
             </Text>
           ) : null}
 
@@ -615,7 +621,7 @@ export function TextLogCard({
             Every number shows how sure we are — verified, calculated, or estimated.
           </Text>
 
-          {onLogged && (answered > 0 || result.items.some(
+          {onLogged && (total !== null || result.items.some(
             (it) => it.kcal != null || it.requires_confirmation)) ? (
             <View style={s.doneRow}>
               <AnimatedPressable style={[s.done, s.doneFlex]} onPress={handleDone}>

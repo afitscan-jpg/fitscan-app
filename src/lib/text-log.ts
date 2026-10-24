@@ -176,6 +176,14 @@ export function messageForLogError(e: unknown): string {
   return "Couldn't log that — please try again.";
 }
 
+/** /log/confirm's answer: the row it wrote, as the card should now show it. */
+export interface ConfirmedLog {
+  logged: boolean;
+  food_log_ids: string[];
+  item?: Pick<TextLogItem, 'name' | 'qty' | 'unit' | 'kcal' | 'provenance' | 'badge' | 'display_kcal' | 'canonical_food_id'>
+    & { band?: string; source?: string | null; attribution?: string | null };
+}
+
 export async function confirmLogItem(opts: {
   canonicalFoodId: string | null;
   userFoodId?: string | null;
@@ -183,7 +191,7 @@ export async function confirmLogItem(opts: {
   unit: string;
   meal: string;
   confirmed?: boolean;
-}): Promise<{ logged: boolean; food_log_ids: string[] }> {
+}): Promise<ConfirmedLog> {
   const res = await authFetch('/log/confirm', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -207,7 +215,7 @@ export async function confirmLogItem(opts: {
     );
   }
   if (!res.ok) throw new TextLogRequestError(res.status, 'log/confirm');
-  const out = (await res.json()) as { logged: boolean; food_log_ids: string[] };
+  const out = (await res.json()) as ConfirmedLog;
   // The backend wrote the diary row, not db.ts — fire the change signal here so
   // Insights refetches and Home can reveal the new row (see [[log-events]]).
   if (out.logged) emitLogsChanged();
@@ -222,9 +230,14 @@ export async function logTextFood(
   const res = await authFetch('/log/text', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // skip_questions: the user already answered "something else" — estimate
-    // the word instead of asking again.
-    body: JSON.stringify({ text, meal, date: localDate(), skip_questions: opts.skipQuestions === true }),
+    // ask_questions: this app can show chips, so ambiguous words come back as
+    // a question (older apps never send it and get an estimate). skip_questions:
+    // the user already answered "something else" — estimate, don't ask again.
+    body: JSON.stringify({
+      text, meal, date: localDate(),
+      ask_questions: opts.skipQuestions !== true,
+      skip_questions: opts.skipQuestions === true,
+    }),
   });
   if (!res.ok) throw new TextLogRequestError(res.status, 'log/text');
   const data = (await res.json()) as unknown;

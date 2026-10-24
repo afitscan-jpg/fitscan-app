@@ -35,7 +35,12 @@ export interface MealTotalRow {
   provenance?: string | null;
   band?: string | null;
   requires_confirmation?: boolean;
+  /** Set on an ask-word row still waiting for its chip (it has no number). */
+  question?: unknown;
 }
+
+/** The total line while every row of the meal is a question nobody answered. */
+export const PICK_AN_OPTION = 'Pick an option above';
 
 /**
  * A meal's total line from its rows — the client mirror of text_logging's total
@@ -45,6 +50,11 @@ export interface MealTotalRow {
  * shown as an estimate (estimate tier, or a range: band low) makes it a range.
  */
 export function mealTotal(rows: readonly MealTotalRow[]): { kcal: number; display: string; notCounted: number } {
+  // Nothing to total yet, and nothing is wrong: the user just has to choose.
+  // (The server says "not enough verified data" here, which reads as a fault.)
+  if (rows.length > 0 && rows.every((r) => r.question)) {
+    return { kcal: 0, display: PICK_AN_OPTION, notCounted: 0 };
+  }
   const notCounted = rows.filter((r) => r.kcal == null).length;
   const confirming = rows.filter((r) => r.requires_confirmation).length;
   const countedRows = rows.filter((r) => r.kcal != null && !r.requires_confirmation);

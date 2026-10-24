@@ -364,7 +364,10 @@ export function TextLogCard({
   // Rows logged by ask-word chips since this result came back, by item index.
   // The server's total never saw them, so once any exists the card re-totals.
   const [answered, setAnswered] = useState<Record<number, MealTotalRow>>({});
-  const total = result && Object.keys(answered).length > 0
+  const anyAnswered = Object.keys(answered).length > 0;
+  // Re-total on the card once a chip logged a row the server never saw, or while
+  // every row is still an unanswered question ("Pick an option above").
+  const total = result && (anyAnswered || (result.items.length > 0 && result.items.every((it) => it.question)))
     ? mealTotal(result.items.map((it, i) => answered[i] ?? it))
     : null;
 
@@ -621,7 +624,7 @@ export function TextLogCard({
             Every number shows how sure we are — verified, calculated, or estimated.
           </Text>
 
-          {onLogged && (total !== null || result.items.some(
+          {onLogged && (anyAnswered || result.items.some(
             (it) => it.kcal != null || it.requires_confirmation)) ? (
             <View style={s.doneRow}>
               <AnimatedPressable style={[s.done, s.doneFlex]} onPress={handleDone}>

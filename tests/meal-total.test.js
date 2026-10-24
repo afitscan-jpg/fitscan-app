@@ -6,7 +6,7 @@ const ts = require('typescript'); const fs = require('fs'); const path = require
 const src = fs.readFileSync(path.join(__dirname, '..', 'src/lib/format-total.ts'), 'utf8');
 const out = ts.transpileModule(src, { compilerOptions: { module: 'commonjs', target: 'es2020' } }).outputText;
 const m = {}; new Function('exports', 'require', out)(m, require);
-const { mealTotal, formatTotalKcal } = m;
+const { mealTotal, formatTotalKcal, PICK_AN_OPTION } = m;
 let fails = 0; const t = (n, c, d) => { console.log((c ? 'ok    ' : 'FAIL  ') + n + (!c && d ? '  — ' + d : '')); if (!c) fails++; };
 
 const roti = { kcal: 200, provenance: 'verified', band: 'high' };
@@ -32,6 +32,14 @@ const before = mealTotal([question, roti]);
 const after = mealTotal([{ kcal: 150, provenance: 'verified', band: 'medium' }, roti]);
 t('before the chip: the ask word is not counted', before.kcal === 200 && before.notCounted === 1);
 t('after the chip: the new row is in the total', after.kcal === 350 && after.notCounted === 0);
+
+console.log('## only unanswered questions');
+const q = { kcal: null, provenance: 'ai_estimate', band: 'low', question: { term: 'keema' } };
+const onlyQ = mealTotal([q, { ...q, question: { term: 'aloo bhaji' } }]);
+t('every row a question -> "Pick an option above", nothing "not counted"', onlyQ.display === 'Pick an option above' && onlyQ.display === PICK_AN_OPTION && onlyQ.notCounted === 0, onlyQ.display);
+t('one question + roti keeps the backend line', mealTotal([q, roti]).display === '200 kcal · 1 item not counted');
+t('answered question (row replaced) -> a number again', mealTotal([{ kcal: 267, provenance: 'verified', band: 'high' }, { ...q }]).display === '267 kcal · 1 item not counted');
+t('an empty meal is not a question', mealTotal([]).display === 'not enough verified data');
 
 console.log('## formatTotalKcal keeps its old output');
 t('labelled range unchanged', formatTotalKcal(380, true) === '300–460 kcal · estimate');

@@ -31,6 +31,7 @@ const PROV_PILL: Record<string, Pill> = {
   composed:          { bg: C.waterBlueSoft, fg: C.waterBlueInk },
   user_entry:        { bg: C.waterBlueSoft, fg: C.waterBlueInk },   // the user's own numbers
   user_recipe:       { bg: C.waterBlueSoft, fg: C.waterBlueInk },
+  user_label:        { bg: C.waterBlueSoft, fg: C.waterBlueInk },   // the user's own label photo
   verified_packaged: NEUTRAL_PILL,
   ai_estimate:       { bg: C.amberSoft, fg: C.amberInk },
   analog_estimate:   { bg: C.amberSoft, fg: C.amberInk },

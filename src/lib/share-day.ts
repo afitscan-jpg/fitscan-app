@@ -63,6 +63,7 @@ const PILL: Record<string, { label: string; tone: PillTone }> = {
   composed:          { label: 'Calculated', tone: 'calculated' },
   user_entry:        { label: 'Your entry', tone: 'calculated' },
   user_recipe:       { label: 'Your recipe', tone: 'calculated' },
+  user_label:        { label: 'Your label', tone: 'calculated' },
   analog_estimate:   { label: 'Estimate',   tone: 'estimate' },
   ai_estimate:       { label: 'Estimate',   tone: 'estimate' },
 };

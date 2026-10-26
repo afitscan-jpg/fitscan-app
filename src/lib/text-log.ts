@@ -19,6 +19,7 @@ export type Provenance =
   | 'composed'
   | 'user_entry'          // the user's own food, private
   | 'user_recipe'         // the user's own recipe, private
+  | 'user_label'          // read from the user's photo of the pack, confirmed; private
   | 'analog_estimate'
   | 'ai_estimate';
 

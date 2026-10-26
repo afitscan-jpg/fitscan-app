@@ -56,9 +56,17 @@ export interface ScanDiag {
 export interface ScanResponse {
   status: 'ok' | 'not_found' | 'unavailable';
   barcode: string;
+  /** "off" | "cache" | "user_label" (the user's own label photo). */
+  source?: string | null;
   name: string;
   brand: string;
   image_url: string | null;
+  /** Where the numbers came from, e.g. "verified_packaged" or "user_label". */
+  provenance?: string | null;
+  /** e.g. "From label · Open Food Facts" or "From your label photo". */
+  badge?: string | null;
+  low_confidence?: boolean;
+  note?: string | null;
   // OFF's own Nutri-Score letter, shown alongside our verdict when present.
   nutrition_grade?: Grade | string | null;
   grade_attribution?: string | null;

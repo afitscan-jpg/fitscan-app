@@ -90,11 +90,25 @@ function NotFoundView({ diag }: { diag: ScanDiag | null }) {
           Scanning again won&apos;t change that, so tell us what it is instead and
           we&apos;ll log it from the description.
         </Text>
+        {/* Shown in every build (unlike DiagLine): the user can check these
+            digits against the pack, and quote them in a report. */}
+        {diag?.barcode ? (
+          <Text style={styles.weRead} selectable accessibilityLabel={`We read barcode ${diag.barcode.split('').join(' ')}`}>
+            We read {diag.barcode}
+          </Text>
+        ) : null}
         <Pressable
           style={styles.btnSolo}
           onPress={() => router.replace('/add')}
         >
           <Text style={styles.primaryBtnText}>Type what it is</Text>
+        </Pressable>
+        <Pressable
+          style={styles.btnOutline}
+          onPress={() => router.replace({ pathname: '/scanner/ocr-capture', params: diag?.barcode ? { barcode: diag.barcode } : {} })}
+          accessibilityRole="button"
+        >
+          <Text style={styles.outlineBtnText}>Snap the nutrition label</Text>
         </Pressable>
         <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back" hitSlop={8}>
           <Text style={styles.ghostBtnText}>Scan another product</Text>
@@ -347,6 +361,9 @@ function OkResultView({ data }: { data: ScanResponse }) {
         meal_type: mealTypeForNow(),
         quantity: grams,
         unit: portionUnit,
+        // The server's provenance (e.g. user_label for the user's own label
+        // photo); falls back to verified_packaged inside logScannedFood.
+        provenance: data.provenance ?? undefined,
       });
       logSuccess();
       void afterLogSuccess();
@@ -389,6 +406,12 @@ function OkResultView({ data }: { data: ScanResponse }) {
             <Text style={styles.productBrand} numberOfLines={1}>
               {data.brand}
             </Text>
+            {/* Where these numbers came from — every result says so. */}
+            {data.badge ? (
+              <Text style={[styles.badgeLine, data.source === 'user_label' && styles.badgeLineMine]} numberOfLines={1}>
+                {data.badge}
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -570,6 +593,14 @@ const styles = StyleSheet.create({
     fontFamily: Fonts?.body ?? 'system',
     color: C.inkSoft,
   },
+  badgeLine: {
+    fontSize: 12.5,
+    fontFamily: Fonts?.bodySemi ?? 'system',
+    fontWeight: '600',
+    color: C.inkSoft,
+    marginTop: 2,
+  },
+  badgeLineMine: { color: C.waterBlueInk },
 
   basisNote: {
     fontFamily: Fonts?.body ?? 'system',
@@ -834,6 +865,29 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: C.ink,
     textAlign: 'center',
+  },
+  weRead: {
+    fontSize: 13.5,
+    fontFamily: Fonts?.bodySemi ?? 'system',
+    fontWeight: '600',
+    color: C.inkSoft,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 0.4,
+  },
+  btnOutline: {
+    alignSelf: 'stretch',
+    borderRadius: Radius.md,
+    borderWidth: 1.5,
+    borderColor: C.green,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  outlineBtnText: {
+    color: C.green,
+    fontSize: 15,
+    fontFamily: Fonts?.bodySemi ?? 'system',
+    fontWeight: '600',
   },
   notFoundSub: {
     fontSize: 15,

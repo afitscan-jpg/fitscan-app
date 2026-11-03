@@ -102,6 +102,30 @@ t('no copy blames the user', ['unreadable', 'limit', 'offline', 'disabled', 'ser
   try { await readLabel({ uri: 'file:///big.jpg', width: 4000, height: 3000 }, '8909081007873'); } catch (e) { kind = e.detail && e.detail.kind; }
   t('an unreadable photo is not retried', calls === 1 && kind === 'unreadable');
 
+  // ── Field-name contract with the server ──────────────────────────────────
+  // POST /scan/label/confirm reads ONLY these keys (backend label_reader.py
+  // VALUE_FIELDS, used at label_router.py confirm_label) and silently drops any
+  // other. The form once sent `sugars`: the user's typed sugar was discarded and
+  // the model's reading saved (audit v2, C-M1). Keep this list equal to the server's.
+  const SERVER_FIELDS = ['kcal', 'protein', 'carb', 'total_sugars', 'added_sugars', 'fibre', 'polyols',
+    'fat', 'sat_fat', 'trans_fat', 'cholesterol_mg', 'sodium_mg', 'salt'];
+  const formSrc = fs.readFileSync(path.join(__dirname, '..', 'src/app/scanner/ocr-capture.tsx'), 'utf8');
+  const formBlock = formSrc.slice(formSrc.indexOf('const FORM'), formSrc.indexOf('];', formSrc.indexOf('const FORM')));
+  const formKeys = [...formBlock.matchAll(/key:\s*'([a-z_]+)'/g)].map((x) => x[1]);
+  const extraBlock = formSrc.slice(formSrc.indexOf('const EXTRA_LABEL'), formSrc.indexOf('};', formSrc.indexOf('const EXTRA_LABEL')));
+  const extraKeys = [...extraBlock.matchAll(/^\s*([a-z_]+):\s*\{/gm)].map((x) => x[1]);
+  t('the review form has fields', formKeys.length >= 9, formKeys.join(','));
+  const unknown = [...formKeys, ...extraKeys].filter((k) => !SERVER_FIELDS.includes(k));
+  t('every form field is a key the server reads', unknown.length === 0, 'unknown: ' + unknown.join(','));
+  t('the form edits total sugars', formKeys.includes('total_sugars'));
+
+  let sent = null;
+  api.authFetch = async (_p, opts) => { sent = JSON.parse(opts.body); return { ok: true, status: 200, json: async () => ({}) }; };
+  const confirmDraft = { read_id: 'r1', barcode: '8909081007873', basis_unit: 'g', values: { kcal: 400, total_sugars: 2.9 }, serving: null, pack: null };
+  await m.confirmLabel(confirmDraft, { name: 'Test', brand: null, values: { total_sugars: 5 }, override: false });
+  t('confirm sends the typed sugar under total_sugars', sent && sent.values.total_sugars === 5, JSON.stringify(sent && sent.values));
+  t('confirm sends no key the server would drop', sent && Object.keys(sent.values).every((k) => SERVER_FIELDS.includes(k)));
+
   console.log(fails ? `\n${fails} FAILED` : '\nall passed');
   process.exit(fails ? 1 : 0);
 })();

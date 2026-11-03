@@ -1,9 +1,9 @@
 # Play Data safety form — Calibreta
 
 Answers for the Play Console "Data safety" section, derived from what the app at
-`main` `ded0ecf` actually does (checked 2026-10-20 against the code and the live
-privacy page at https://fitscan-backend.onrender.com/privacy, which must stay in
-step with this form).
+`rc-1` actually does (re-checked 2026-11-04 against the code, after the label
+fallback, "Report this estimate" and reminders v3 were merged, and against the
+privacy page in backend `pages_router.py`, which must stay in step with this form).
 
 Play's definitions, applied: "collected" = sent off the device to us or a
 processor; "shared" = sent to a third party that is not our processor. OpenAI,
@@ -42,13 +42,13 @@ Mark each as Collected (C) and/or Shared (S), Required or Optional, and the purp
 ### Photos and videos
 | Type | C/S | Required? | Purposes | Notes |
 |---|---|---|---|---|
-| Photos | C | Optional | App functionality | A meal photo the user chooses to log by photo is sent (base64 JPEG) to our server and on to OpenAI for estimation. We do not store it; OpenAI may retain API data up to 30 days for abuse monitoring, so it does not qualify as "ephemeral processing" under Play's definition and must be declared. **Progress photos are never uploaded**: they are stored with expo-file-system on the device only |
+| Photos | C | Optional | App functionality | Two kinds, both sent to our server and on to OpenAI, neither stored by us: (1) a **meal photo** the user chooses to log by photo (`/ai/parse`, base64 JPEG) for estimation; (2) a **nutrition-label photo** the user takes when a barcode isn't found (`/scan/label`, `label.ts` → `label_router.py` → `label_reader.py`), read into per-100 g values. For a label we keep the barcode, the values read and confirmed, and a sha256 of the photo (`label_reads`), never the image. OpenAI may retain API data up to 30 days for abuse monitoring, so neither is "ephemeral processing" under Play's definition and both must be declared. **Progress photos are never uploaded**: they are stored with expo-file-system on the device only |
 | Videos | — | | | Not collected |
 
 ### Audio
 | Type | C/S | Notes |
 |---|---|---|
-| Voice or sound recordings | — (not collected by the app) | Dictation uses the Android speech recogniser (`expo-speech-recognition`, Google's service `com.google.android.googlequicksearchbox`). The app receives text only; it never captures or transmits audio itself. State this in the privacy policy (already stated) rather than in the form |
+| Voice or sound recordings | — (not collected by the app) | Dictation uses the phone's speech recogniser (`expo-speech-recognition`; on most Android phones Google's service `com.google.android.googlequicksearchbox`). **It is NOT forced on-device**: `ExpoSpeechRecognitionModule.start` (`text-log-card.tsx`) does not set `requiresOnDeviceRecognition`, so the service may send the audio to Google's servers under Google's terms. The app receives text only; it never captures or transmits audio itself, so Play does not treat it as collected by us. The privacy policy says so ("Who else receives data" → Google) |
 
 ### Messages
 Not collected. The AI assistant is a conversation with our service, not with other users; its text is covered under "Other user-generated content" below.
@@ -56,7 +56,7 @@ Not collected. The AI assistant is a conversation with our service, not with oth
 ### App activity
 | Type | C/S | Required? | Purposes | Notes |
 |---|---|---|---|---|
-| Other user-generated content | C | Optional | App functionality | The meal text the user types or dictates (sent to our server, then OpenAI); assistant questions; custom foods and recipes the user creates; saved meals and favourites |
+| Other user-generated content | C | Optional | App functionality | The meal text the user types or dictates (sent to our server, then OpenAI); assistant questions; custom foods and recipes the user creates; products saved from a label photo; saved meals and favourites; the reason and optional note sent with "Report this estimate" (`report.ts` → `estimate_reports`) |
 | In-app search history | C | Optional | App functionality | Food search queries (`/foods/search`) are sent to the server to answer them; not stored as history. Unmatched food names are recorded without the account id to improve the database — declare under this type to be safe |
 | App interactions | C | Required | Analytics (our own), App functionality | Daily counts of AI actions used, trial/subscription status (server-side usage counters for the free/trial limits). No analytics SDK |
 | Installed apps, other actions | — | | | Not collected |
@@ -69,6 +69,16 @@ Not collected. The AI assistant is a conversation with our service, not with oth
 
 ### Device or other IDs
 Not collected (no advertising ID, no device ID; Supabase user id is declared under User IDs).
+
+### SDKs that run on the phone (not our servers)
+- **Google ML Kit / Play services code scanner** (`expo-camera`, `android/build.gradle`:
+  `play-services-code-scanner`, `mlkit:barcode-scanning`) decodes barcodes on the phone;
+  no image leaves the phone through it. Google documents that ML Kit may send it
+  anonymous performance and usage metrics. **Before submitting, check Google's
+  ML Kit "Data disclosure" page and copy its required answers** (typically App info and
+  performance → Diagnostics, collected, not shared, for analytics) into this form.
+  NOT VERIFIED here: no network capture of the scanner was made.
+- **Google Play in-app review** (`expo-store-review`): the rating flow is Google Play's.
 
 ### Reminders
 Local notifications only (`expo-notifications`, scheduled on the device from the user's own settings). No push token, no server involvement; nothing to declare. Disclosed in the privacy policy under "What stays on your phone".
@@ -91,9 +101,23 @@ For every type marked C above:
 - Retention: until deletion. Server logs expire on Render's schedule. OpenAI: up to 30 days abuse-monitoring retention, no training on API data (their stated policy).
 - Anonymous users who uninstall without deleting: the id is lost with the install; the rows cannot be attributed to them afterwards. The policy says so.
 
-## Processors to name in the privacy policy (already named)
+## Third parties (named in the privacy policy, "Who else receives data")
 
-OpenAI (meal text, meal photos, assistant context), Open Food Facts (barcode number only), Supabase (database and auth hosting), Render (API hosting and request logs).
+Every third party that receives data, and what:
+
+| Recipient | What | Via |
+|---|---|---|
+| OpenAI | meal text, meal photos, **nutrition-label photos**, assistant questions with their grounding context, weekly-insight and meal-plan inputs (totals, targets, goal, diet, country) | our server only; no name, email or account id |
+| Open Food Facts | the barcode number | our server |
+| Supabase | everything stored (profile, logs, plans, label reads, reports) and sign-in | app + server |
+| Render | every API request; request logs | — |
+| Google (speech service on the phone) | dictation audio, may be processed on Google's servers | the phone's recogniser, not our code |
+| Google (ML Kit / Play services) | barcode-scanner usage metrics, per Google | on-device SDK |
+| Google Play | in-app review prompt | on-device SDK |
+
+Not sent anywhere: progress photos (device only), reminders (scheduled on the device),
+USDA / CoFID / IFCT (bundled reference data, nothing is sent to them). No analytics,
+crash-reporting, advertising or push SDK is in the build (`package.json`).
 
 ## Keep in step
 

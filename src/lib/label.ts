@@ -17,7 +17,7 @@ import { authFetch, PaywallError, RequestRefusedError, TimeoutError } from './ap
 export const LABEL_LONG_SIDE_PX = 1024;
 
 export type LabelField =
-  | 'kcal' | 'protein' | 'carb' | 'sugars' | 'added_sugars' | 'fibre' | 'polyols'
+  | 'kcal' | 'protein' | 'carb' | 'total_sugars' | 'added_sugars' | 'fibre' | 'polyols'
   | 'fat' | 'sat_fat' | 'trans_fat' | 'cholesterol_mg' | 'sodium_mg' | 'salt';
 export type LabelValues = Partial<Record<LabelField, number | null>>;
 
@@ -30,6 +30,24 @@ export interface EnergyCheck {
 
 export interface LabelProblem { field: LabelField | 'name'; message: string }
 
+/** One printed row of a nutrient the pack prints more than once (e.g. saturated
+ *  fat for two oils, marked ^ and ^^), per 100 g/ml. `row` is its printed
+ *  position, 1 = top. The model's row labels are deliberately not sent: on a
+ *  real pack it swapped ^ and ^^, while the order was right. */
+export interface LabelOption { value: number; row: number }
+
+/** Nutrients that enter 4P + 4C + 9F. A two-row one must be picked; any other
+ *  two-row nutrient may be "not sure" (saved as null — never a guess). */
+export const ENERGY_FIELDS: LabelField[] = ['kcal', 'protein', 'carb', 'fat'];
+
+/** "upper row" / "lower row" for two rows, else "row N from the top". */
+export function rowName(row: number, count: number): string {
+  if (count === 2) return row === 1 ? 'upper row' : 'lower row';
+  return `row ${row} from the top`;
+}
+
+export interface ImageQuality { glare: boolean; partial: boolean; angled: boolean; low_res: boolean }
+
 export interface LabelDraft {
   read_id: string;
   barcode: string;
@@ -38,8 +56,13 @@ export interface LabelDraft {
   basis_unit: 'g' | 'ml';
   read_basis: 'per_100g' | 'per_100ml' | 'per_serve' | 'per_pack';
   values: LabelValues;
+  /** Nutrients printed on several rows: the user picks theirs (value stays null). */
+  options: Partial<Record<LabelField, LabelOption[]>>;
   serving: number | null;
   pack: number | null;
+  image_quality: ImageQuality;
+  /** "low" = hard to read; highlights the field. Never blocks Confirm. */
+  confidence: Partial<Record<LabelField, 'high' | 'low'>>;
   notes: string[];
   problems: LabelProblem[];
   energy_check: EnergyCheck;
@@ -65,7 +88,7 @@ export class LabelRequestError extends Error {
 
 const PART_SLACK_G = 0.5;
 const LIMITS: Record<LabelField, number> = {
-  kcal: 900, protein: 100, carb: 100, sugars: 100, added_sugars: 100, fibre: 100, polyols: 100,
+  kcal: 900, protein: 100, carb: 100, total_sugars: 100, added_sugars: 100, fibre: 100, polyols: 100,
   fat: 100, sat_fat: 100, trans_fat: 100, cholesterol_mg: 3000, sodium_mg: 40000, salt: 100,
 };
 const REQUIRED: LabelField[] = ['kcal', 'protein', 'carb', 'fat'];
@@ -87,8 +110,8 @@ export function hardProblems(v: LabelValues): LabelProblem[] {
     const c = v[child], p = v[parent];
     if (c != null && p != null && c > p + PART_SLACK_G) out.push({ field: child, message: `Can't be more than ${label}.` });
   };
-  part('sugars', 'carb', 'carbohydrate');
-  part('added_sugars', 'sugars', 'total sugars');
+  part('total_sugars', 'carb', 'carbohydrate');
+  part('added_sugars', 'total_sugars', 'total sugars');
   part('polyols', 'carb', 'carbohydrate');
   const { sat_fat, trans_fat, fat } = v;
   if (fat != null && (sat_fat ?? 0) + (trans_fat ?? 0) > fat + PART_SLACK_G) {
@@ -123,9 +146,28 @@ export function energyCheck(v: LabelValues): EnergyCheck {
   };
 }
 
-/** Can Confirm be pressed? Hard problems never; a failed energy check only with the override. */
-export function canConfirm(v: LabelValues, name: string, override: boolean): boolean {
-  if (!name.trim() || hardProblems(v).length > 0) return false;
+/** Two-row fields that block Confirm: an energy field with no printed row
+ *  picked, or any field holding a number that none of its rows prints. "Not
+ *  sure" (null) is fine outside 4P+4C+9F. Mirrors the server's pick_option. */
+export function unpickedOptions(options: LabelDraft['options'], v: LabelValues): LabelField[] {
+  return (Object.keys(options) as LabelField[]).filter((f) => {
+    const x = v[f];
+    if (x == null) return ENERGY_FIELDS.includes(f);
+    return !(options[f] ?? []).some((o) => Math.abs(o.value - x) < 1e-6);
+  });
+}
+
+/** Should we offer a retake before the review screen? */
+export function needsRetakePrompt(q: ImageQuality | undefined): 'glare' | 'partial' | null {
+  if (q?.glare) return 'glare';
+  if (q?.partial) return 'partial';
+  return null;
+}
+
+/** Can Confirm be pressed? Never with hard problems or an unpicked two-row
+ *  nutrient; a failed energy check only with the override. */
+export function canConfirm(v: LabelValues, name: string, override: boolean, unpicked: LabelField[] = []): boolean {
+  if (!name.trim() || hardProblems(v).length > 0 || unpicked.length > 0) return false;
   const e = energyCheck(v);
   return e.status === 'ok' || (e.status === 'mismatch' && override);
 }
@@ -165,8 +207,19 @@ function rethrow(e: unknown): never {
   throw new LabelRequestError({ kind: 'offline' });
 }
 
-/** Resize and send the photo. Throws LabelRequestError. */
+/** Resize and send the photo; one automatic retry when the read times out or
+ *  the connection drops (a read takes up to ~20 s; the client allows 45 s). Throws
+ *  LabelRequestError. */
 export async function readLabel(photo: { uri: string; width: number; height: number }, barcode: string): Promise<LabelDraft> {
+  try {
+    return await readLabelOnce(photo, barcode);
+  } catch (e) {
+    if (e instanceof LabelRequestError && e.detail.kind === 'offline') return readLabelOnce(photo, barcode);
+    throw e;
+  }
+}
+
+async function readLabelOnce(photo: { uri: string; width: number; height: number }, barcode: string): Promise<LabelDraft> {
   try {
     const uri = await prepare(photo.uri, photo.width, photo.height);
     const form = new FormData();

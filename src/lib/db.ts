@@ -26,6 +26,8 @@ export interface Profile {
   maintenance_kcal: number | null;
   daily_target_kcal: number | null;
   water_goal_glasses: number;
+  /** One tap of "+": 50–1000 ml (migration_037). Absent before it → 250. */
+  water_glass_ml?: number;
   onboarded: boolean;
   country?: string;
   diet_preference?: string;
@@ -318,7 +320,8 @@ export async function addWater(amountMl = 250): Promise<void> {
   if (error) throw error;
 }
 
-export async function getWaterToday(): Promise<{ ml: number; glasses: number }> {
+/** Today's water. `glasses` counts at the user's glass size (default 250 ml). */
+export async function getWaterToday(glassMl = 250): Promise<{ ml: number; glasses: number }> {
   const { data, error } = await supabase
     .from('water_logs')
     .select('amount_ml')
@@ -328,7 +331,24 @@ export async function getWaterToday(): Promise<{ ml: number; glasses: number }> 
     (sum: number, r: { amount_ml: number | null }) => sum + (r.amount_ml ?? 0),
     0,
   );
-  return { ml, glasses: Math.round(ml / 250) };
+  return { ml, glasses: glassMl > 0 ? Math.round(ml / glassMl) : 0 };
+}
+
+/** Undo: remove today's most recent glass. Returns its ml, or null when today
+ *  has none. Own rows only (RLS). */
+export async function undoLastWater(): Promise<number | null> {
+  const { data, error } = await supabase
+    .from('water_logs')
+    .select('id, amount_ml')
+    .eq('log_date', localDate())
+    .order('logged_at', { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  const last = (data ?? [])[0] as { id: string; amount_ml: number | null } | undefined;
+  if (!last) return null;
+  const { error: delError } = await supabase.from('water_logs').delete().eq('id', last.id);
+  if (delError) throw delError;
+  return last.amount_ml ?? 0;
 }
 
 // ---------------------------------------------------------------- data footprint

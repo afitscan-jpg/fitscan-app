@@ -389,7 +389,7 @@ export default function SettingsScreen() {
               >
                 <View style={s.linkText}>
                   <Text style={s.actionText}>Reminders</Text>
-                  <Text style={s.actionSub}>Gentle mealtime & weigh-in nudges — invitational, never nagging</Text>
+                  <Text style={s.actionSub}>Meals and water — gentle, only the ones you turn on</Text>
                 </View>
                 <Icon name="arrow" color={C.inkDim} size={18} strokeWidth={2} />
               </Pressable>

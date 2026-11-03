@@ -1,50 +1,76 @@
 // src/lib/reminders-core.ts
-// The pure half of local reminders: settings shape, copy, time rules, the skip
-// rules and the occurrence planner. No React Native imports, so
+// The pure half of local reminders: settings shape (v3), copy, time rules, the
+// skip rules and the occurrence planner. No React Native imports, so
 // tests/reminders-core.test.js can run it under plain node. The device half
 // (storage, permission, scheduling) is lib/reminders.ts.
+//
+// v3 (2026-10-28): four meal reminders (breakfast / lunch / snack / dinner, each
+// on/off + a time) and a water reminder (every 1/2/3 h between a start and an
+// end time). v2's Midday/Evening carry over as lunch/dinner; v1 still migrates.
 
-export type ReminderKind = 'midday' | 'evening';
+export type MealKind = 'breakfast' | 'lunch' | 'snack' | 'dinner';
+export type ReminderKind = MealKind | 'water';
 
 export interface ReminderSlot {
   enabled: boolean;
   time: string; // "HH:MM" 24h, local
 }
 
-export interface ReminderSettings {
-  midday: ReminderSlot;
-  evening: ReminderSlot;
+export type WaterEvery = 1 | 2 | 3;
+
+export interface WaterReminder {
+  enabled: boolean;
+  everyHours: WaterEvery;
+  start: string; // "HH:MM"
+  end: string;   // "HH:MM", inclusive: a nudge may land exactly at `end`
 }
 
-export const KINDS: ReminderKind[] = ['midday', 'evening'];
+export interface ReminderSettings {
+  breakfast: ReminderSlot;
+  lunch: ReminderSlot;
+  snack: ReminderSlot;
+  dinner: ReminderSlot;
+  water: WaterReminder;
+}
+
+export const MEAL_KINDS: MealKind[] = ['breakfast', 'lunch', 'snack', 'dinner'];
+export const KINDS: ReminderKind[] = [...MEAL_KINDS, 'water'];
+export const WATER_EVERY: WaterEvery[] = [1, 2, 3];
 
 export const DEFAULT_SETTINGS: ReminderSettings = {
-  midday: { enabled: false, time: '13:00' },
-  evening: { enabled: false, time: '20:30' },
+  breakfast: { enabled: false, time: '08:30' },
+  lunch: { enabled: false, time: '13:00' },
+  snack: { enabled: false, time: '17:00' },
+  dinner: { enabled: false, time: '20:30' },
+  water: { enabled: false, everyHours: 2, start: '09:00', end: '21:00' },
 };
 
 // Anti-guilt by construction: an invitation, never a report of absence. No
-// streaks, no "you forgot", no exclamation marks.
+// streaks, no "you forgot", no "you missed", no exclamation marks.
 export const COPY: Record<ReminderKind, { title: string; body: string }> = {
-  midday:  { title: 'Lunch, if you want to log it.', body: 'Takes ten seconds. Or not — tomorrow’s fine too.' },
-  evening: { title: 'How did today go?',             body: 'Log what you can remember. Close enough is fine.' },
+  breakfast: { title: 'Breakfast — want to log it?', body: 'Takes ten seconds. Or skip it — that’s fine too.' },
+  lunch:     { title: 'Lunch — want to log it?',     body: 'Takes ten seconds. Or not — tomorrow’s fine too.' },
+  snack:     { title: 'Snack time?',                  body: 'Log it if you had one. No snack is fine too.' },
+  dinner:    { title: 'Dinner — want to log it?',    body: 'Log what you can remember. Close enough is fine.' },
+  water:     { title: 'Sip break?',                   body: 'A glass of water, if you feel like one.' },
 };
 
-export const LABEL: Record<ReminderKind, string> = { midday: 'Midday', evening: 'Evening' };
+export const LABEL: Record<ReminderKind, string> = {
+  breakfast: 'Breakfast', lunch: 'Lunch', snack: 'Snack', dinner: 'Dinner', water: 'Water',
+};
 
 // "Nothing at night": a reminder can only be set between these local times.
 export const DAYTIME_MIN = '06:00';
 export const DAYTIME_MAX = '22:00';
 
-// Skip windows (local hour). Midday skips when the day's lunch is already logged
-// or anything landed from 11:00; Evening skips when anything landed from 17:00.
-export const MIDDAY_WINDOW_START_HOUR = 11;
-export const EVENING_WINDOW_START_HOUR = 17;
-
 /** Days of one-shot occurrences kept scheduled ahead. A repeating trigger cannot
  *  skip a single day, so each occurrence is its own notification and the set is
- *  rebuilt on every app open / log / settings change. */
+ *  rebuilt on every app open / log / water / settings change. */
 export const HORIZON_DAYS = 14;
+/** Android keeps at most 500 alarms per app; water every hour for 14 days plus
+ *  four meals is ~240. Past this cap the furthest occurrences are dropped (the
+ *  next rebuild — every app open — schedules them). */
+export const MAX_SCHEDULED = 400;
 
 // ── Time helpers ───────────────────────────────────────────────────────────────
 
@@ -87,30 +113,69 @@ export function localDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-// ── Settings normalisation (incl. migration from the v1 shape) ─────────────────
+/** The water nudge times in one day: start, start+N h, … up to and including end. */
+export function waterTimes(w: WaterReminder): string[] {
+  const start = minutesOf(w.start);
+  const end = minutesOf(w.end);
+  const step = (WATER_EVERY.includes(w.everyHours) ? w.everyHours : 2) * 60;
+  const out: string[] = [];
+  for (let t = start; t <= end; t += step) out.push(toHM(Math.floor(t / 60), t % 60));
+  return out;
+}
 
-/** Accepts the stored object in either shape and returns a complete, clamped
- *  settings object. v1 was { meals: { enabled, lunch, dinner }, weighIn, weeklyInsight }:
- *  lunch → midday, dinner → evening, both inheriting meals.enabled. */
+// ── Settings normalisation (incl. migration from v2 and v1) ────────────────────
+
+function isHM(v: unknown): v is string {
+  return typeof v === 'string' && /^\d{1,2}:\d{2}$/.test(v);
+}
+
+function slot(v: unknown, def: ReminderSlot): ReminderSlot {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  return {
+    enabled: typeof o.enabled === 'boolean' ? o.enabled : def.enabled,
+    time: isHM(o.time) ? clampToDaytime(o.time) : def.time,
+  };
+}
+
+function water(v: unknown): WaterReminder {
+  const d = DEFAULT_SETTINGS.water;
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  let start = isHM(o.start) ? clampToDaytime(o.start) : d.start;
+  let end = isHM(o.end) ? clampToDaytime(o.end) : d.end;
+  if (minutesOf(end) < minutesOf(start)) [start, end] = [end, start];
+  const every = Number(o.everyHours);
+  return {
+    enabled: typeof o.enabled === 'boolean' ? o.enabled : d.enabled,
+    everyHours: (WATER_EVERY as number[]).includes(every) ? (every as WaterEvery) : d.everyHours,
+    start, end,
+  };
+}
+
+/** Accepts the stored object in any shape and returns complete, clamped v3 settings.
+ *  v2 was { midday, evening }: midday → lunch, evening → dinner (on/off and time
+ *  kept — the migration path for current users). v1 was { meals: { enabled,
+ *  lunch, dinner } }: the same mapping, both inheriting meals.enabled. */
 export function normalizeSettings(raw: unknown): ReminderSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const slot = (v: unknown, def: ReminderSlot): ReminderSlot => {
-    const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
-    const time = typeof o.time === 'string' && /^\d{1,2}:\d{2}$/.test(o.time) ? clampToDaytime(o.time) : def.time;
-    return { enabled: typeof o.enabled === 'boolean' ? o.enabled : def.enabled, time };
-  };
-  if ('midday' in r || 'evening' in r) {
-    return { midday: slot(r.midday, DEFAULT_SETTINGS.midday), evening: slot(r.evening, DEFAULT_SETTINGS.evening) };
-  }
-  if (r.meals && typeof r.meals === 'object') {
-    const m = r.meals as Record<string, unknown>;
-    const enabled = typeof m.enabled === 'boolean' ? m.enabled : false;
+  const D = DEFAULT_SETTINGS;
+  if (MEAL_KINDS.some((k) => k in r) || 'water' in r) {
     return {
-      midday: slot({ enabled, time: m.lunch }, DEFAULT_SETTINGS.midday),
-      evening: slot({ enabled, time: m.dinner }, DEFAULT_SETTINGS.evening),
+      breakfast: slot(r.breakfast, D.breakfast), lunch: slot(r.lunch, D.lunch),
+      snack: slot(r.snack, D.snack), dinner: slot(r.dinner, D.dinner), water: water(r.water),
     };
   }
-  return { midday: { ...DEFAULT_SETTINGS.midday }, evening: { ...DEFAULT_SETTINGS.evening } };
+  let lunch = { ...D.lunch };
+  let dinner = { ...D.dinner };
+  if ('midday' in r || 'evening' in r) {
+    lunch = slot(r.midday, D.lunch);
+    dinner = slot(r.evening, D.dinner);
+  } else if (r.meals && typeof r.meals === 'object') {
+    const m = r.meals as Record<string, unknown>;
+    const enabled = typeof m.enabled === 'boolean' ? m.enabled : false;
+    lunch = slot({ enabled, time: m.lunch }, D.lunch);
+    dinner = slot({ enabled, time: m.dinner }, D.dinner);
+  }
+  return { breakfast: { ...D.breakfast }, lunch, snack: { ...D.snack }, dinner, water: { ...D.water } };
 }
 
 // ── Skip rules ─────────────────────────────────────────────────────────────────
@@ -120,32 +185,19 @@ export interface LogRowLike {
   logged_at: string; // ISO timestamp
 }
 
-function isToday(iso: string, now: Date): Date | null {
+function isToday(iso: string, now: Date): boolean {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return localDateKey(d) === localDateKey(now) ? d : null;
+  return !Number.isNaN(d.getTime()) && localDateKey(d) === localDateKey(now);
 }
 
-/** Midday is satisfied when today's lunch is logged, or anything was logged
- *  from 11:00 local today. */
-export function shouldSkipMidday(rows: LogRowLike[], now: Date): boolean {
-  return rows.some((r) => {
-    const d = isToday(r.logged_at, now);
-    if (!d) return false;
-    return r.meal_type === 'lunch' || d.getHours() >= MIDDAY_WINDOW_START_HOUR;
-  });
-}
-
-/** Evening is satisfied when anything was logged from 17:00 local today. */
-export function shouldSkipEvening(rows: LogRowLike[], now: Date): boolean {
-  return rows.some((r) => {
-    const d = isToday(r.logged_at, now);
-    return !!d && d.getHours() >= EVENING_WINDOW_START_HOUR;
-  });
-}
-
-export function skipsFor(rows: LogRowLike[], now: Date): Record<ReminderKind, boolean> {
-  return { midday: shouldSkipMidday(rows, now), evening: shouldSkipEvening(rows, now) };
+/** Today's skips: a meal reminder when that meal is already logged today; water
+ *  for the rest of the day once today's goal is met. */
+export function skipsFor(rows: LogRowLike[], now: Date, waterGoalMet = false): Record<ReminderKind, boolean> {
+  const logged = new Set(rows.filter((r) => isToday(r.logged_at, now)).map((r) => String(r.meal_type ?? '')));
+  return {
+    breakfast: logged.has('breakfast'), lunch: logged.has('lunch'),
+    snack: logged.has('snack'), dinner: logged.has('dinner'), water: waterGoalMet,
+  };
 }
 
 // ── Occurrence planner ─────────────────────────────────────────────────────────
@@ -155,29 +207,34 @@ export interface Occurrence {
   date: Date;
 }
 
-/** Every future occurrence to schedule: each enabled reminder, at its time, for
- *  the next HORIZON_DAYS days, except today's when its skip rule is satisfied or
- *  its time has passed. Dates are built in the current local zone, so a rebuild
- *  after a timezone change lands on the new local wall-clock time. */
+/** Every future occurrence to schedule: each enabled reminder at its time(s), for
+ *  the next HORIZON_DAYS days, except today's when its skip holds or its time has
+ *  passed. Capped at MAX_SCHEDULED (the soonest kept). Dates are built in the
+ *  current local zone, so a rebuild after a timezone change lands on the new
+ *  local wall-clock time. */
 export function plannedOccurrences(
   settings: ReminderSettings,
   now: Date,
-  skip: Record<ReminderKind, boolean>,
+  skip: Partial<Record<ReminderKind, boolean>>,
   horizonDays = HORIZON_DAYS,
 ): Occurrence[] {
   const out: Occurrence[] = [];
+  const timesFor = (kind: ReminderKind): string[] =>
+    kind === 'water' ? (settings.water.enabled ? waterTimes(settings.water) : [])
+                     : (settings[kind].enabled ? [settings[kind].time] : []);
   for (const kind of KINDS) {
-    const slot = settings[kind];
-    if (!slot.enabled) continue;
+    const times = timesFor(kind);
+    if (!times.length) continue;
     for (let off = 0; off < horizonDays; off++) {
+      if (off === 0 && skip[kind]) continue;
       const day = new Date(now);
       day.setDate(now.getDate() + off);
-      const at = atTime(day, slot.time);
-      if (at.getTime() <= now.getTime()) continue;
-      if (off === 0 && skip[kind]) continue;
-      out.push({ kind, date: at });
+      for (const hm of times) {
+        const at = atTime(day, hm);
+        if (at.getTime() > now.getTime()) out.push({ kind, date: at });
+      }
     }
   }
   out.sort((a, b) => a.date.getTime() - b.date.getTime());
-  return out;
+  return out.slice(0, MAX_SCHEDULED);
 }

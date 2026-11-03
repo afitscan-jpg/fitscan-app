@@ -12,10 +12,11 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/Icon';
@@ -26,8 +27,9 @@ import { mealTypeForNow, type MealType } from '@/lib/db';
 import { logSuccess } from '@/lib/feedback';
 import { useKeyboardHeight } from '@/lib/keyboard';
 import {
-  canConfirm, confirmLabel, energyCheck, hardProblems, labelErrorCopy, LabelRequestError, readLabel,
-  type ConfirmedLabel, type LabelDraft, type LabelError, type LabelField, type LabelValues,
+  canConfirm, confirmLabel, energyCheck, hardProblems, labelErrorCopy, LabelRequestError, needsRetakePrompt,
+  readLabel, rowName, unpickedOptions, ENERGY_FIELDS,
+  type ConfirmedLabel, type LabelDraft, type LabelError, type LabelField, type LabelOption, type LabelValues,
 } from '@/lib/label';
 import { afterLogSuccess } from '@/lib/success-moments';
 import { confirmLogItem, NeedsConfirmationError } from '@/lib/text-log';
@@ -37,21 +39,32 @@ type Step =
   | { kind: 'capture' }
   | { kind: 'reading'; photo: Photo }
   | { kind: 'error'; error: LabelError; photo: Photo | null }
+  | { kind: 'quality'; draft: LabelDraft; issue: 'glare' | 'partial' }
   | { kind: 'review'; draft: LabelDraft }
   | { kind: 'portion'; draft: LabelDraft; saved: ConfirmedLabel };
 
-// The form: the eight numbers people check on a pack. Anything else the model
-// read (added sugars, trans fat, cholesterol, polyols) is carried through as read.
+// The form: the numbers people check on a pack. "Total sugars" is the Total
+// Sugars row only; added sugars are their own row. Anything else the model read
+// (trans fat, cholesterol, polyols) is carried through as read — unless the pack
+// prints it on several rows, when it is shown so the user can pick theirs.
 const FORM: { key: LabelField; label: string; unit: 'kcal' | 'g' | 'mg' }[] = [
   { key: 'kcal', label: 'Energy', unit: 'kcal' },
   { key: 'protein', label: 'Protein', unit: 'g' },
   { key: 'carb', label: 'Carbohydrate', unit: 'g' },
-  { key: 'sugars', label: '  of which sugars', unit: 'g' },
+  { key: 'total_sugars', label: '  of which total sugars', unit: 'g' },
+  { key: 'added_sugars', label: '    of which added sugars', unit: 'g' },
   { key: 'fat', label: 'Total fat', unit: 'g' },
   { key: 'sat_fat', label: '  of which saturated', unit: 'g' },
   { key: 'fibre', label: 'Dietary fibre', unit: 'g' },
   { key: 'sodium_mg', label: 'Sodium', unit: 'mg' },
 ];
+// Labels for nutrients outside FORM that may still need a pick.
+const EXTRA_LABEL: Partial<Record<LabelField, { label: string; unit: 'kcal' | 'g' | 'mg' }>> = {
+  trans_fat: { label: 'Trans fat', unit: 'g' },
+  cholesterol_mg: { label: 'Cholesterol', unit: 'mg' },
+  polyols: { label: 'Polyols', unit: 'g' },
+  salt: { label: 'Salt', unit: 'g' },
+};
 const MEALS: MealType[] = ['breakfast', 'lunch', 'snack', 'dinner'];
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -75,7 +88,10 @@ export default function LabelCaptureScreen() {
     setStep({ kind: 'reading', photo });
     try {
       const draft = await readLabel(photo, barcode);
-      setStep({ kind: 'review', draft });
+      // Glare or a cut-off table: offer a retake BEFORE the numbers, since
+      // misreads there still add up and only a closer look would catch them.
+      const issue = needsRetakePrompt(draft.image_quality);
+      setStep(issue ? { kind: 'quality', draft, issue } : { kind: 'review', draft });
     } catch (e) {
       const error: LabelError = e instanceof LabelRequestError ? e.detail : { kind: 'server' };
       setStep({ kind: 'error', error, photo });
@@ -100,13 +116,20 @@ export default function LabelCaptureScreen() {
       ) : step.kind === 'capture' ? (
         <Capture onPhoto={send} />
       ) : step.kind === 'reading' ? (
-        <View style={s.center}>
-          <ActivityIndicator color={C.green} size="large" />
-          <Text style={s.readingText}>Reading the label…</Text>
-          <Text style={s.readingSub}>This takes a few seconds.</Text>
-        </View>
+        <Reading />
       ) : step.kind === 'error' ? (
         <ErrorView step={step} onRetake={() => setStep({ kind: 'capture' })} onRetry={send} />
+      ) : step.kind === 'quality' ? (
+        <Message
+          title={step.issue === 'glare'
+            ? 'Glare on the label — retake for accurate numbers?'
+            : 'Part of the label is cut off — retake for accurate numbers?'}
+          body={step.issue === 'glare'
+            ? 'Reflections can hide or change digits. Tilt the pack away from the light and try again.'
+            : 'Get the whole nutrition table inside the frame and try again.'}
+          primary={{ label: 'Retake', onPress: () => setStep({ kind: 'capture' }) }}
+          secondary={{ label: 'Use anyway', onPress: () => setStep({ kind: 'review', draft: step.draft }) }}
+        />
       ) : step.kind === 'review' ? (
         <Review draft={step.draft} onSaved={(saved) => setStep({ kind: 'portion', draft: step.draft, saved })} onRetake={() => setStep({ kind: 'capture' })} />
       ) : (
@@ -203,6 +226,10 @@ function Review({ draft, onSaved, onRetake }: {
   const [text, setText] = useState<Record<string, string>>(
     () => Object.fromEntries(FORM.map((f) => [f.key, toText(draft.values[f.key])])),
   );
+  // Nutrients the pack prints on several rows: a tap on a printed row, or "not
+  // sure" (outside kcal/P/C/F only) — never a typed number, never a guess.
+  const [picked, setPicked] = useState<Partial<Record<LabelField, number | 'unsure'>>>({});
+  const optionFields = Object.keys(draft.options ?? {}) as LabelField[];
   const [override, setOverride] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -211,17 +238,24 @@ function Review({ draft, onSaved, onRetake }: {
     const v: LabelValues = { ...draft.values };
     let bad = false;
     for (const f of FORM) {
+      if (draft.options?.[f.key]) continue;
       const n = parse(text[f.key] ?? '');
       if (Number.isNaN(n)) bad = true;
       v[f.key] = Number.isNaN(n) ? null : n;
     }
+    for (const f of Object.keys(draft.options ?? {}) as LabelField[]) {
+      const p = picked[f];
+      v[f] = typeof p === 'number' ? p : null;
+    }
     // Salt follows sodium when the user edits it, as on the server.
-    if (v.sodium_mg != null) v.salt = Math.round(v.sodium_mg * 2.5) / 1000;
+    if (v.sodium_mg != null && !draft.options?.salt) v.salt = Math.round(v.sodium_mg * 2.5) / 1000;
     return { values: v, badNumber: bad };
-  }, [draft.values, text]);
+  }, [draft.values, draft.options, text, picked]);
   const problems = hardProblems(values);
   const check = energyCheck(values);
-  const ready = !badNumber && canConfirm(values, name, override);
+  const unpicked = unpickedOptions(draft.options ?? {}, values);
+  const ready = !badNumber && canConfirm(values, name, override, unpicked);
+  const pick = (f: LabelField, value: number | 'unsure') => setPicked((p) => ({ ...p, [f]: value }));
   const per = `per 100 ${draft.basis_unit}`;
   const problemFor = (k: LabelField) => problems.find((p) => p.field === k)?.message;
 
@@ -266,14 +300,21 @@ function Review({ draft, onSaved, onRetake }: {
       <View style={s.card}>
         <Text style={s.cardEyebrow}>{cap(per)}</Text>
         {FORM.map((f) => {
+          const opts = draft.options?.[f.key];
+          if (opts) {
+            return <OptionRow key={f.key} label={f.label} unit={f.unit} options={opts} picked={picked[f.key]}
+              energy={ENERGY_FIELDS.includes(f.key)} onPick={(v) => pick(f.key, v)} />;
+          }
           const msg = problemFor(f.key);
           const isNaNText = Number.isNaN(parse(text[f.key] ?? ''));
+          // "Hard to read" only highlights; it never blocks Confirm.
+          const low = draft.confidence?.[f.key] === 'low';
           return (
             <View key={f.key} style={s.numRow}>
               <Text style={s.numLabel}>{f.label}</Text>
               <View style={s.numRight}>
                 <TextInput
-                  style={[s.numInput, (msg || isNaNText) && s.numInputFlag]}
+                  style={[s.numInput, (msg || isNaNText) && s.numInputFlag, low && !msg && !isNaNText && s.numInputLow]}
                   value={text[f.key]}
                   onChangeText={(t) => setText((x) => ({ ...x, [f.key]: t }))}
                   keyboardType="decimal-pad"
@@ -283,10 +324,15 @@ function Review({ draft, onSaved, onRetake }: {
                 />
                 <Text style={s.numUnit}>{f.unit}</Text>
               </View>
-              {msg || isNaNText ? <Text style={s.fieldNote}>{isNaNText ? 'Enter a number.' : msg}</Text> : null}
+              {msg || isNaNText ? <Text style={s.fieldNote}>{isNaNText ? 'Enter a number.' : msg}</Text>
+                : low ? <Text style={s.lowNote}>Hard to read on the photo — check this one.</Text> : null}
             </View>
           );
         })}
+        {optionFields.filter((f) => !FORM.some((x) => x.key === f)).map((f) => (
+          <OptionRow key={f} label={EXTRA_LABEL[f]?.label ?? f} unit={EXTRA_LABEL[f]?.unit ?? 'g'}
+            options={draft.options[f] ?? []} picked={picked[f]} energy={ENERGY_FIELDS.includes(f)} onPick={(v) => pick(f, v)} />
+        ))}
         {problems.filter((p) => !FORM.some((f) => f.key === p.field)).map((p) => (
           <Text key={p.field + p.message} style={s.fieldNote}>{p.message}</Text>
         ))}
@@ -328,8 +374,8 @@ function Portion({ saved }: { saved: ConfirmedLabel }) {
   const keyboard = useKeyboardHeight();
   const unit = saved.basis_unit;
   const options: { key: string; label: string; qty: number; unit: string }[] = [];
-  if (saved.portions.pack) options.push({ key: 'pack', label: `1 pack · ${saved.portions.pack} ${unit}`, qty: 1, unit: 'pack' });
-  if (saved.portions.serving) options.push({ key: 'serving', label: `1 serving · ${saved.portions.serving} ${unit}`, qty: 1, unit: 'serving' });
+  if (saved.portions.serving) options.push({ key: 'serving', label: `1 serving (${saved.portions.serving} ${unit})`, qty: 1, unit: 'serving' });
+  if (saved.portions.pack) options.push({ key: 'pack', label: `1 pack (${saved.portions.pack} ${unit})`, qty: 1, unit: 'pack' });
   const [choice, setChoice] = useState<string>(options[0]?.key ?? 'amount');
   const [amount, setAmount] = useState(options.length ? '' : '100');
   const [meal, setMeal] = useState<MealType>(() => mealTypeForNow());
@@ -407,6 +453,70 @@ function Portion({ saved }: { saved: ConfirmedLabel }) {
   );
 }
 
+// ── A nutrient the pack prints on several rows ──────────────────────────────
+// e.g. two "Saturated Fat" rows marked ^ and ^^ for two oils; the batch code's
+// mark says which applies. Chips name the printed position (the model's own row
+// labels proved unreliable). Outside 4P+4C+9F "Not sure" is fine and saves an
+// honest null; for kcal/protein/carbs/fat a printed row must be tapped.
+
+function OptionRow({ label, unit, options, picked, energy, onPick }: {
+  label: string; unit: string; options: LabelOption[]; picked: number | 'unsure' | undefined;
+  energy: boolean; onPick: (v: number | 'unsure') => void;
+}) {
+  const ordered = [...options].sort((a, b) => a.row - b.row);
+  return (
+    <View style={s.optRow}>
+      <Text style={s.numLabel}>{label.trim()}</Text>
+      <Text style={[s.optNote, energy && picked == null && s.optNoteNeeded]}>
+        Two values on the pack — find your batch code&apos;s mark (^ or ^^) and tap the value on that row.
+        {energy ? ' Needed for calories.' : " Not sure? That's fine, it doesn't change calories."}
+      </Text>
+      <View style={s.chipRow}>
+        {ordered.map((o) => (
+          <SelectChip key={o.row} selected={picked === o.value} onPress={() => onPick(o.value)} style={s.chip} radius={Radius.pill}
+            accessibilityLabel={`${label.trim()}: ${o.value} ${unit}, ${rowName(o.row, ordered.length)}`}>
+            <Text style={[s.chipText, picked === o.value && s.chipTextOn]}>{o.value} {unit} · {rowName(o.row, ordered.length)}</Text>
+          </SelectChip>
+        ))}
+        {energy ? null : (
+          <SelectChip selected={picked === 'unsure'} onPress={() => onPick('unsure')} style={s.chip} radius={Radius.pill}
+            accessibilityLabel={`${label.trim()}: not sure`}>
+            <Text style={[s.chipText, picked === 'unsure' && s.chipTextOn]}>Not sure</Text>
+          </SelectChip>
+        )}
+      </View>
+      {/* Small values on two close rows are the likeliest misread (0.10 read as
+          0.08 on a real pack). A hint, not a warning, and never a block. */}
+      <Text style={s.optHint}>Check against the pack</Text>
+    </View>
+  );
+}
+
+// ── Reading (up to ~20 s) ───────────────────────────────────────────────────
+// A bar that eases toward 90% over ~15 s, then waits; never claims "done".
+// RELEASE-FRAGILITY: useAnimatedStyle on transform only. Reduced motion → a
+// still spinner.
+
+function Reading() {
+  const reduce = useReducedMotion();
+  const p = useSharedValue(0);
+  useEffect(() => {
+    if (!reduce) p.value = withTiming(0.9, { duration: 15000, easing: Easing.out(Easing.cubic) });
+  }, [p, reduce]);
+  const bar = useAnimatedStyle(() => ({ transform: [{ scaleX: p.value }] }));
+  return (
+    <View style={s.center}>
+      {reduce ? <ActivityIndicator color={C.green} size="large" /> : (
+        <View style={s.progressTrack} accessibilityRole="progressbar" accessibilityLabel="Reading your label">
+          <Animated.View style={[s.progressBar, bar]} />
+        </View>
+      )}
+      <Text style={s.readingText}>Reading your label…</Text>
+      <Text style={s.readingSub}>This can take up to 20 seconds.</Text>
+    </View>
+  );
+}
+
 // ── Shared message layout ───────────────────────────────────────────────────
 
 function Message({ title, body, primary, secondary }: {
@@ -469,6 +579,14 @@ const s = StyleSheet.create({
   numRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   numInput: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 15.5, color: C.ink, borderWidth: 1, borderColor: C.cardBorder, borderRadius: Radius.sm, paddingHorizontal: 10, minWidth: 84, minHeight: 44, textAlign: 'right', fontVariant: ['tabular-nums'] },
   numInputFlag: { borderColor: C.amberInk, backgroundColor: C.amberSoft },
+  numInputLow: { borderColor: C.amberInk },
+  lowNote: { fontFamily: Fonts?.body ?? 'system', fontSize: 12.5, color: C.inkSoft, marginTop: 2, width: '100%' },
+  optRow: { paddingVertical: 6, gap: 6 },
+  optNote: { fontFamily: Fonts?.body ?? 'system', fontSize: 12.5, color: C.inkSoft },
+  optNoteNeeded: { color: C.amberInk, fontFamily: Fonts?.bodySemi ?? 'system', fontWeight: '600' },
+  optHint: { fontFamily: Fonts?.body ?? 'system', fontSize: 12, color: C.inkSoft },
+  progressTrack: { width: '70%', height: 6, borderRadius: 3, backgroundColor: C.greenSoft, overflow: 'hidden' },
+  progressBar: { width: '100%', height: 6, borderRadius: 3, backgroundColor: C.green, transformOrigin: 'left' },
   numUnit: { fontFamily: Fonts?.body ?? 'system', fontSize: 13, color: C.inkSoft, width: 34 },
 
   checkBox: { backgroundColor: C.amberSoft, borderRadius: Radius.lg, padding: 14, gap: 8 },

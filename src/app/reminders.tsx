@@ -1,8 +1,13 @@
 // src/app/reminders.tsx — Settings → Reminders.
-// Two local reminders, Midday and Evening, each with its own switch and time
-// (native time picker, clamped to 06:00–22:00). A test-notification button, and
-// the system-settings link when permission was denied. Nothing here talks to a
-// server: see lib/reminders.ts.
+// Local reminders, all off until the user turns one on:
+//  • Meals — breakfast / lunch / snack / dinner, each a switch + a time; skipped
+//    on days that meal is already logged.
+//  • Water — every 1/2/3 h between a start and an end time; stops for the day once
+//    the water goal is met.
+// Native time pickers, clamped to 06:00–22:00. A test-notification button, the
+// system-settings link when permission was denied, and an honest note that
+// Android may deliver a few minutes late. Nothing here talks to a server: see
+// lib/reminders.ts.
 
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { router } from 'expo-router';
@@ -10,6 +15,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,10 +28,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AmbientBackground } from '@/components/ambient-background';
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { Icon } from '@/components/Icon';
+import { SelectChip } from '@/components/motion/select-chip';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import {
   COPY,
   LABEL,
+  MEAL_KINDS,
+  WATER_EVERY,
   clampToDaytime,
   formatTime12,
   getPermissionStatus,
@@ -35,19 +44,17 @@ import {
   resumeReminderKind,
   sendTestNotification,
   updateReminderSettings,
-  type ReminderKind,
+  waterTimes,
+  type MealKind,
   type ReminderMeta,
+  type ReminderPatch,
   type ReminderSettings,
+  type WaterEvery,
 } from '@/lib/reminders';
 
 // Notifications.NotificationPermissionsStatus without importing the module here.
 type Perm = { status: string; canAskAgain: boolean };
-
-const KINDS: ReminderKind[] = ['midday', 'evening'];
-const SUB: Record<ReminderKind, string> = {
-  midday: 'Skipped on days lunch is already logged.',
-  evening: 'Skipped on days anything is logged after 5 PM.',
-};
+type Picking = { kind: MealKind; field: 'time' } | { kind: 'water'; field: 'start' | 'end' };
 
 function hmToDate(hm: string): Date {
   const [h, m] = hm.split(':').map((x) => parseInt(x, 10));
@@ -64,7 +71,7 @@ export default function RemindersScreen() {
   const [settings, setSettings] = useState<ReminderSettings | null>(null);
   const [meta, setMeta] = useState<ReminderMeta | null>(null);
   const [perm, setPerm] = useState<Perm | null>(null);
-  const [picking, setPicking] = useState<ReminderKind | null>(null);
+  const [picking, setPicking] = useState<Picking | null>(null);
   const [testSent, setTestSent] = useState(false);
 
   useEffect(() => {
@@ -86,20 +93,27 @@ export default function RemindersScreen() {
     return status === 'granted';
   }
 
-  async function setEnabled(kind: ReminderKind, value: boolean) {
+  async function save(patch: ReminderPatch) {
+    setSettings(await updateReminderSettings(patch));
+  }
+
+  async function setEnabled(kind: MealKind | 'water', value: boolean) {
     if (!settings) return;
     if (value) {
       const ok = await ensurePermitted();
       if (!ok) return; // the permission card guides them; leave the switch off
       if (meta?.paused[kind]) setMeta(await resumeReminderKind(kind));
     }
-    setSettings(await updateReminderSettings({ [kind]: { enabled: value } }));
+    await save({ [kind]: { enabled: value } });
   }
 
-  async function onPicked(kind: ReminderKind, e: DateTimePickerEvent, d?: Date) {
+  async function onPicked(e: DateTimePickerEvent, d?: Date) {
+    const p = picking;
     setPicking(null);
-    if (e.type !== 'set' || !d || !settings) return;
-    setSettings(await updateReminderSettings({ [kind]: { time: clampToDaytime(dateToHM(d)) } }));
+    if (e.type !== 'set' || !d || !settings || !p) return;
+    const hm = clampToDaytime(dateToHM(d));
+    if (p.kind === 'water') await save({ water: { [p.field]: hm } });
+    else await save({ [p.kind]: { time: hm } });
   }
 
   async function onTest() {
@@ -107,6 +121,13 @@ export default function RemindersScreen() {
     await sendTestNotification();
     setTestSent(true);
   }
+
+  const pickerValue = (): string => {
+    if (!settings || !picking) return '12:00';
+    return picking.kind === 'water' ? settings.water[picking.field] : settings[picking.kind].time;
+  };
+
+  const waterSlots = settings ? waterTimes(settings.water) : [];
 
   return (
     <View style={s.root}>
@@ -126,71 +147,119 @@ export default function RemindersScreen() {
           ) : (
             <>
               <Text style={s.intro}>
-                Two gentle nudges a day, if you want them. Scheduled on this phone, never about what you missed, off any time.
+                Gentle nudges, only the ones you turn on. Scheduled on this phone, never about what you missed, off any time.
               </Text>
 
-              {/* Permission state */}
+              {/* Permission state — honest about what is and isn't possible */}
               {perm && perm.status !== 'granted' ? (
                 <View style={s.permCard}>
                   <Text style={s.permText}>
                     {perm.canAskAgain
                       ? 'Allow notifications to receive reminders.'
-                      : 'Notifications are turned off for Calibreta in your system settings.'}
+                      : 'Notifications are turned off for Calibreta in your phone’s settings, so no reminder can arrive. Turn them on there, then come back.'}
                   </Text>
                   <Pressable
                     style={({ pressed }) => [s.permBtn, pressed && s.pressed]}
                     onPress={perm.canAskAgain ? ensurePermitted : () => Linking.openSettings()}
+                    accessibilityRole="button"
                   >
-                    <Text style={s.permBtnText}>{perm.canAskAgain ? 'Allow notifications' : 'Open system settings'}</Text>
+                    <Text style={s.permBtnText}>{perm.canAskAgain ? 'Allow notifications' : 'Open phone settings'}</Text>
                   </Pressable>
                 </View>
               ) : null}
 
-              {KINDS.map((kind) => {
-                const on = settings[kind].enabled && !meta?.paused[kind];
-                return (
-                  <View key={kind} style={s.card}>
-                    <View style={s.toggleRow}>
-                      <View style={s.toggleText}>
-                        <Text style={s.toggleTitle}>{LABEL[kind]}</Text>
-                        <Text style={s.toggleSub}>{SUB[kind]}</Text>
+              <Text style={s.eyebrow}>Meals</Text>
+              <View style={s.card}>
+                {MEAL_KINDS.map((kind, i) => {
+                  const slot = settings[kind];
+                  const on = slot.enabled && !meta?.paused[kind];
+                  return (
+                    <View key={kind} style={[s.mealRow, i > 0 && s.rowDivided]}>
+                      <View style={s.toggleRow}>
+                        <View style={s.toggleText}>
+                          <Text style={s.toggleTitle}>{LABEL[kind]}</Text>
+                          <Text style={s.toggleSub}>Skipped on days {kind} is already logged.</Text>
+                        </View>
+                        <Pressable
+                          onPress={() => setPicking({ kind, field: 'time' })}
+                          style={({ pressed }) => [s.timeBtn, !on && s.timeBtnOff, pressed && s.pressed]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${LABEL[kind]} time, ${formatTime12(slot.time)}`}
+                        >
+                          <Text style={[s.timeVal, !on && s.timeValOff]}>{formatTime12(slot.time)}</Text>
+                        </Pressable>
+                        <Switch
+                          value={on}
+                          onValueChange={(v) => { void setEnabled(kind, v); }}
+                          trackColor={{ false: C.line, true: C.green }}
+                          thumbColor="#fff"
+                          accessibilityLabel={`${LABEL[kind]} reminder`}
+                        />
                       </View>
-                      <Switch
-                        value={on}
-                        onValueChange={(v) => setEnabled(kind, v)}
-                        trackColor={{ false: C.line, true: C.green }}
-                        thumbColor="#fff"
-                        accessibilityLabel={`${LABEL[kind]} reminder`}
-                      />
+                      {meta?.paused[kind] && slot.enabled ? (
+                        <Text style={s.pausedNote}>Paused after a few quiet days — turn it back on any time.</Text>
+                      ) : null}
+                      {on ? <Text style={s.preview}>“{COPY[kind].title}” — {COPY[kind].body}</Text> : null}
                     </View>
-                    {meta?.paused[kind] && settings[kind].enabled ? (
-                      <Text style={s.pausedNote}>Paused after a few quiet days — turn it back on any time.</Text>
-                    ) : null}
-                    <View style={s.divider} />
-                    <View style={s.timeRow}>
-                      <Text style={s.timeLabel}>Time</Text>
+                  );
+                })}
+              </View>
+
+              <Text style={s.eyebrow}>Water</Text>
+              <View style={s.card}>
+                <View style={s.toggleRow}>
+                  <View style={s.toggleText}>
+                    <Text style={s.toggleTitle}>Water</Text>
+                    <Text style={s.toggleSub}>Stops for the day once you reach your water goal.</Text>
+                  </View>
+                  <Switch
+                    value={settings.water.enabled}
+                    onValueChange={(v) => { void setEnabled('water', v); }}
+                    trackColor={{ false: C.line, true: C.green }}
+                    thumbColor="#fff"
+                    accessibilityLabel="Water reminder"
+                  />
+                </View>
+                <View style={s.divider} />
+                <Text style={s.fieldLabel}>Every</Text>
+                <View style={s.chipRow}>
+                  {WATER_EVERY.map((h: WaterEvery) => (
+                    <SelectChip key={h} selected={settings.water.everyHours === h} onPress={() => { void save({ water: { everyHours: h } }); }}
+                      style={s.chip} radius={Radius.pill} accessibilityLabel={`Every ${h} hour${h > 1 ? 's' : ''}`}>
+                      <Text style={[s.chipText, settings.water.everyHours === h && s.chipTextOn]}>{h} h</Text>
+                    </SelectChip>
+                  ))}
+                </View>
+                <View style={s.rangeRow}>
+                  {(['start', 'end'] as const).map((field) => (
+                    <View key={field} style={s.rangeItem}>
+                      <Text style={s.fieldLabel}>{field === 'start' ? 'From' : 'Until'}</Text>
                       <Pressable
-                        onPress={() => setPicking(kind)}
+                        onPress={() => setPicking({ kind: 'water', field })}
                         style={({ pressed }) => [s.timeBtn, pressed && s.pressed]}
                         accessibilityRole="button"
-                        accessibilityLabel={`${LABEL[kind]} time, ${formatTime12(settings[kind].time)}`}
+                        accessibilityLabel={`Water ${field === 'start' ? 'from' : 'until'} ${formatTime12(settings.water[field])}`}
                       >
-                        <Text style={s.timeVal}>{formatTime12(settings[kind].time)}</Text>
+                        <Text style={s.timeVal}>{formatTime12(settings.water[field])}</Text>
                       </Pressable>
                     </View>
-                    <Text style={s.preview}>“{COPY[kind].title}” — {COPY[kind].body}</Text>
-                    {picking === kind ? (
-                      <DateTimePicker
-                        value={hmToDate(settings[kind].time)}
-                        mode="time"
-                        is24Hour={false}
-                        minuteInterval={5}
-                        onChange={(e, d) => { void onPicked(kind, e, d); }}
-                      />
-                    ) : null}
-                  </View>
-                );
-              })}
+                  ))}
+                </View>
+                <Text style={s.preview}>
+                  {waterSlots.length} a day, from {formatTime12(waterSlots[0] ?? settings.water.start)}
+                  {waterSlots.length > 1 ? ` to ${formatTime12(waterSlots[waterSlots.length - 1])}` : ''} · “{COPY.water.title}”
+                </Text>
+              </View>
+
+              {picking ? (
+                <DateTimePicker
+                  value={hmToDate(pickerValue())}
+                  mode="time"
+                  is24Hour={false}
+                  minuteInterval={5}
+                  onChange={(e, d) => { void onPicked(e, d); }}
+                />
+              ) : null}
 
               <AnimatedPressable style={s.testBtn} onPress={onTest} accessibilityRole="button">
                 <Text style={s.testBtnText}>Send a test notification</Text>
@@ -198,7 +267,8 @@ export default function RemindersScreen() {
               {testSent ? <Text style={s.testNote}>Sent — it should appear in a few seconds.</Text> : null}
 
               <Text style={s.footnote}>
-                Between 6 AM and 10 PM only. Ignore a reminder a few times and it quietly pauses itself — no nagging.
+                Between 6 AM and 10 PM only. Ignore a meal reminder a few times and it quietly pauses itself — no nagging.
+                {Platform.OS === 'android' ? ' Android may deliver a reminder a few minutes late to save battery.' : ''}
                 {granted ? '' : ' Nothing is scheduled until notifications are allowed.'}
               </Text>
             </>
@@ -227,6 +297,18 @@ const s = StyleSheet.create({
   permBtnText: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 13.5, fontWeight: '600', color: '#fff' },
 
   card: { backgroundColor: C.card, borderRadius: Radius.xl, padding: 16, ...Shadow.sm },
+  eyebrow: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 12, fontWeight: '600', color: C.inkSoft, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 6 },
+  mealRow: { gap: 8 },
+  rowDivided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 12, marginTop: 12 },
+  timeBtnOff: { borderColor: C.line },
+  timeValOff: { color: C.inkSoft },
+  fieldLabel: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 13, fontWeight: '600', color: C.inkSoft, marginBottom: 6 },
+  chipRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  chip: { paddingHorizontal: 16, minHeight: 40, justifyContent: 'center', borderWidth: 1, borderColor: C.cardBorder, backgroundColor: C.card },
+  chipText: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 14, fontWeight: '600', color: C.ink },
+  chipTextOn: { color: '#fff' },
+  rangeRow: { flexDirection: 'row', gap: 16 },
+  rangeItem: { flex: 1 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   toggleText: { flex: 1, gap: 3 },
   toggleTitle: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 15, fontWeight: '600', color: C.ink },
@@ -236,7 +318,7 @@ const s = StyleSheet.create({
 
   timeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   timeLabel: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 14, fontWeight: '600', color: C.inkSoft },
-  timeBtn: { borderWidth: 1.5, borderColor: C.green, borderRadius: Radius.pill, paddingHorizontal: 16, paddingVertical: 8, minWidth: 110, alignItems: 'center' },
+  timeBtn: { borderWidth: 1.5, borderColor: C.green, borderRadius: Radius.pill, paddingHorizontal: 14, paddingVertical: 8, minWidth: 100, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   timeVal: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 15, fontWeight: '600', color: C.ink, fontVariant: ['tabular-nums'] },
   preview: { fontFamily: Fonts?.body ?? 'system', fontSize: 12.5, color: C.inkSoft, lineHeight: 17, marginTop: 12 },
 

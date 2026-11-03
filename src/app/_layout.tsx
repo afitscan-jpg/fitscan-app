@@ -25,7 +25,7 @@ import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
 import { C } from '@/constants/theme';
 import { getProfile } from '@/lib/db';
 import { initFeedback } from '@/lib/feedback';
-import { onRemindersAppActive, REMINDER_DATA_KEY, REMINDER_TAP_HREF } from '@/lib/reminders';
+import { onRemindersAppActive, REMINDER_DATA_KEY, reminderTapHref } from '@/lib/reminders';
 import { noteAppOpened } from '@/lib/review-prompt';
 import { ensureSession } from '@/lib/supabase';
 
@@ -110,13 +110,13 @@ export default function RootLayout() {
     return () => sub.remove();
   }, [appState]);
 
-  // Tapping a reminder opens the Log tab — covers a cold start (the response is
-  // delivered once the app is ready) and a warm tap alike.
+  // Tapping a reminder opens the Log tab (meals) or Home (water) — covers a cold
+  // start (the response is delivered once the app is ready) and a warm tap alike.
   const lastResponse = Notifications.useLastNotificationResponse();
   useEffect(() => {
     if (appState !== 'ready' || !lastResponse) return;
     const data = lastResponse.notification.request.content.data as Record<string, unknown> | undefined;
-    if (data && data[REMINDER_DATA_KEY]) router.navigate(REMINDER_TAP_HREF as never);
+    if (data && data[REMINDER_DATA_KEY]) router.navigate(reminderTapHref(data[REMINDER_DATA_KEY]) as never);
   }, [appState, lastResponse]);
 
   if (!fontsLoaded || appState === 'loading') {

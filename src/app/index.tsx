@@ -63,7 +63,9 @@ import {
   getTodayLog,
   getWaterToday,
   getWeekTotals,
+  undoLastWater,
   updateFoodLog,
+  updateProfile,
   type DailyTotals,
   type DayTotal,
   type Goal,
@@ -88,6 +90,8 @@ import {
 } from '@/lib/reminders';
 import { PaywallSheet } from '@/components/paywall-sheet';
 import { KeyboardSheet } from '@/components/keyboard-sheet';
+import { WaterSettingsSheet } from '@/components/water-settings-sheet';
+import { glassesFromMl, waterSettingsFrom, type WaterSettings } from '@/lib/water';
 
 // TRIAL kill-switch (fluid layer): a single spring follower gives the whole Home
 // content a tiny weight-in-water trail on fast flicks only. Flip to false to
@@ -695,8 +699,8 @@ function WaterBottle({ pct }: { pct: number }) {
   );
 }
 
-function WaterCard({ glasses, goal, onAdd, adding }: {
-  glasses: number; goal: number; onAdd: () => void; adding: boolean;
+function WaterCard({ glasses, goal, glassMl, onAdd, onUndo, onEdit, adding }: {
+  glasses: number; goal: number; glassMl: number; onAdd: () => void; onUndo: () => void; onEdit: () => void; adding: boolean;
 }) {
   const shownGlasses = Math.round(useCountUp(glasses, 350));
   const pct = goal > 0 ? glasses / goal : 0;
@@ -719,22 +723,30 @@ function WaterCard({ glasses, goal, onAdd, adding }: {
       colors={['#F2F7FA', '#FFFFFF']}
       borderColor="rgba(92,134,166,0.18)"
     >
-      <View style={wa.left}>
+      {/* Tap the card (or ✎) for the goal and glass size. */}
+      <Pressable onPress={onEdit} style={wa.left} accessibilityRole="button"
+        accessibilityLabel={`Hydration, ${glasses} of ${goal} glasses. Change the goal or glass size`}>
         <WaterBottle pct={pct} />
         <View>
-          <Text style={wa.eyebrow}>Hydration</Text>
+          <View style={wa.eyebrowRow}>
+            <Text style={wa.eyebrow}>Hydration</Text>
+            <Icon name="pencil" color={C.waterBlueInk} size={12} strokeWidth={2} />
+          </View>
           <Text style={wa.count}>
             <Text style={wa.countBold}>{shownGlasses}</Text>
             <Text style={wa.countSub}>{` / ${goal} glasses`}</Text>
           </Text>
         </View>
-      </View>
-      <AnimatedPressable onPress={handlePress} disabled={adding} pressedScale={0.92} style={wa.addBtnWrap}>
+      </Pressable>
+      {/* Tap: one glass of the chosen size. Hold: undo the last one. */}
+      <AnimatedPressable onPress={handlePress} onLongPress={onUndo} delayLongPress={450} disabled={adding} pressedScale={0.92}
+        style={wa.addBtnWrap} accessibilityRole="button" accessibilityLabel={`Add a ${glassMl} ml glass`}
+        accessibilityHint="Hold to undo the last glass">
         <LinearGradient colors={Gradients.water} start={{ x: 0.1, y: 0 }} end={{ x: 0.9, y: 1 }} style={wa.addBtn}>
           <Reanimated.View style={dropStyle}>
             <Text style={wa.addPlus}>+</Text>
           </Reanimated.View>
-          <Text style={wa.addSub}>{adding ? '…' : '250ml'}</Text>
+          <Text style={wa.addSub}>{adding ? '…' : `${glassMl}ml`}</Text>
         </LinearGradient>
       </AnimatedPressable>
     </GlassCard>
@@ -745,6 +757,7 @@ const wa = StyleSheet.create({
   card: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingVertical: 18 },
   left: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   eyebrow: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 11, fontWeight: '600', letterSpacing: 1.2, textTransform: 'uppercase', color: C.waterBlueInk },
+  eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   count: { marginTop: 4 },
   countBold: { fontFamily: Fonts?.displaySemi ?? 'system', fontSize: 23, fontWeight: '600', color: C.inkStrong, letterSpacing: -0.5, fontVariant: ['tabular-nums'] },
   countSub: { fontFamily: Fonts?.body ?? 'system', fontSize: 13, color: C.inkSoft },
@@ -1506,6 +1519,7 @@ export default function HomeScreen() {
   const [water,          setWater]          = useState<WaterData>({ ml: 0, glasses: 0 });
   const [loading,        setLoading]        = useState(true);
   const [addingWater,    setAddingWater]    = useState(false);
+  const [waterSheet,     setWaterSheet]     = useState(false);
   const toast = useToast();
   const [insightData,    setInsightData]    = useState<WeekInsight | null>(null);
   const [insightLoading, setInsightLoading] = useState(false);
@@ -1658,20 +1672,48 @@ export default function HomeScreen() {
     ]);
   }
 
+  // The user's goal and glass size (profile; defaults before migration_037).
+  const waterSettings = waterSettingsFrom(profile);
+
   async function handleAddWater() {
     // A1: was `catch { /* ignore */ }` — the tap appeared to do nothing at all.
     setAddingWater(true);
     const before = water;
+    const ml = waterSettings.glassMl;
     const ok = await runOptimistic({
-      apply:  () => setWater((w) => ({ ml: w.ml + 250, glasses: Math.round((w.ml + 250) / 250) })),
+      apply:  () => setWater((w) => ({ ml: w.ml + ml, glasses: w.glasses + 1 })),
       revert: () => setWater(before),
-      commit: () => addWater(250),
-      settle: async () => setWater(await getWaterToday()),
+      commit: () => addWater(ml),
+      settle: async () => setWater(await getWaterToday(ml)),
       notify: toast,
       message: "Couldn't save that glass — check your connection.",
     });
-    if (ok !== null) logSuccess();
+    if (ok !== null) {
+      logSuccess();
+      void syncReminders();     // goal reached → today's remaining water nudges drop
+    }
     setAddingWater(false);
+  }
+
+  async function handleUndoWater() {
+    if (addingWater || water.ml <= 0) return;
+    setAddingWater(true);
+    try {
+      const removed = await undoLastWater();
+      setWater(await getWaterToday(waterSettings.glassMl));
+      if (removed !== null) toast(`Removed the last glass (${removed} ml)`);
+      void syncReminders();
+    } catch {
+      toast("Couldn't undo that glass — check your connection.");
+    } finally {
+      setAddingWater(false);
+    }
+  }
+
+  async function handleSaveWaterSettings(next: WaterSettings) {
+    const p = await updateProfile({ water_goal_glasses: next.goalGlasses, water_glass_ml: next.glassMl });
+    setProfile(p);
+    void syncReminders();
   }
 
   const target      = profile?.daily_target_kcal ?? 2000;
@@ -1691,7 +1733,7 @@ export default function HomeScreen() {
     : `Target ${ringTarget.toLocaleString()} · based on your profile — logs + weigh-ins will tune this`;
   const maintenance = profile?.maintenance_kcal  ?? target;
   const eaten       = totals?.kcal ?? 0;
-  const waterGoal   = profile?.water_goal_glasses ?? 8;
+  const waterGoal   = waterSettings.goalGlasses;
   const dayName     = DAYS[new Date().getDay()];
   // Macro budget is derived from the SAME target the ring shows (ringTarget), so the
   // macro chips judge intake against the same number as the ring and week strip.
@@ -1981,7 +2023,8 @@ export default function HomeScreen() {
 
               {/* Water */}
               <StaggerIn index={3}>
-                <WaterCard glasses={water.glasses} goal={waterGoal} onAdd={handleAddWater} adding={addingWater} />
+                <WaterCard glasses={glassesFromMl(water.ml, waterSettings.glassMl)} goal={waterGoal} glassMl={waterSettings.glassMl}
+                  onAdd={handleAddWater} onUndo={handleUndoWater} onEdit={() => setWaterSheet(true)} adding={addingWater} />
               </StaggerIn>
 
               {/* Weight */}
@@ -2123,6 +2166,9 @@ export default function HomeScreen() {
       />
 
       <PaywallSheet error={paywall} onClose={() => setPaywall(null)} />
+      {waterSheet ? (
+        <WaterSettingsSheet visible initial={waterSettings} onClose={() => setWaterSheet(false)} onSave={handleSaveWaterSettings} />
+      ) : null}
     </View>
   );
 }

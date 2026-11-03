@@ -1,7 +1,8 @@
 // src/lib/reminders.ts
-// LOCAL notifications for Calibreta — two optional daily reminders, Midday and
-// Evening, scheduled on the device with expo-notifications. No push server, no
-// backend, nothing leaves the phone.
+// LOCAL notifications for Calibreta — optional meal reminders (breakfast, lunch,
+// snack, dinner) and a water reminder (every 1–3 h in a daytime window),
+// scheduled on the device with expo-notifications. No push server, no backend,
+// nothing leaves the phone.
 //
 // Anti-guilt is a hard rule: the copy invites, never reports an absence (see
 // reminders-core COPY); a reminder whose window is already satisfied is skipped
@@ -14,8 +15,11 @@
 //    every foreground, after every log, and on any settings change; each rebuild
 //    derives fire times in the CURRENT local zone, so a timezone change is
 //    absorbed on the next open.
-//  • Skip rules: Midday when today's lunch is logged or anything landed from
-//    11:00; Evening when anything landed from 17:00.
+//  • Skip rules: a meal reminder when that meal is already logged today; water
+//    for the rest of the day once today's water goal is met.
+//  • Android: when exact alarms are not allowed (12+, no SCHEDULE_EXACT_ALARM —
+//    deliberately not requested), expo-notifications falls back to inexact
+//    alarms, so a nudge can land a few minutes late. The screen says so.
 //  • Times are clamped to 06:00–22:00. Do Not Disturb and reduced motion are
 //    the OS's to honour; we never override them (no sound, no badge, default
 //    channel importance).
@@ -24,22 +28,28 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { getTodayLog } from './db';
+import { getProfile, getTodayLog, getWaterToday } from './db';
 import {
   COPY,
   DEFAULT_SETTINGS,
   KINDS,
+  MEAL_KINDS,
   clampToDaytime,
   localDateKey,
+  minutesOf,
   normalizeSettings,
   plannedOccurrences,
   skipsFor,
+  type MealKind,
   type ReminderKind,
   type ReminderSettings,
+  type ReminderSlot,
+  type WaterReminder,
 } from './reminders-core';
+import { goalMet, waterSettingsFrom } from './water';
 
-export type { ReminderKind, ReminderSettings } from './reminders-core';
-export { COPY, DEFAULT_SETTINGS, LABEL, clampToDaytime, formatTime12 } from './reminders-core';
+export type { MealKind, ReminderKind, ReminderSettings, WaterEvery, WaterReminder } from './reminders-core';
+export { COPY, DEFAULT_SETTINGS, LABEL, MEAL_KINDS, WATER_EVERY, clampToDaytime, formatTime12, waterTimes } from './reminders-core';
 
 // Show reminders as banners while the app is foregrounded; never a badge or sound.
 Notifications.setNotificationHandler({
@@ -51,8 +61,12 @@ Notifications.setNotificationHandler({
   }),
 });
 
-/** Where a tapped reminder lands: the Log tab. */
+/** Where a tapped reminder lands: the Log tab for meals, Home (the water card's
+ *  "+") for water. */
 export const REMINDER_TAP_HREF = '/add';
+export function reminderTapHref(kind: unknown): string {
+  return kind === 'water' ? '/' : REMINDER_TAP_HREF;
+}
 /** Marker on every reminder's data so the tap handler knows it is ours. */
 export const REMINDER_DATA_KEY = 'calibretaReminder';
 
@@ -65,7 +79,8 @@ export interface ReminderMeta {
   loggedDays: string[];                     // distinct local dates with ≥1 log (first-log card)
 }
 
-const SETTINGS_KEY = 'reminders.settings.v2';
+const SETTINGS_KEY = 'reminders.settings.v3';
+const SETTINGS_KEY_V2 = 'reminders.settings.v2';
 const SETTINGS_KEY_V1 = 'reminders.settings.v1';
 const META_KEY = 'reminders.meta.v2';
 const META_KEY_V1 = 'reminders.meta.v1';
@@ -74,11 +89,14 @@ export const CHANNEL_ID = 'reminders';
 const IGNORE_WINDOW_MS = 4 * 60 * 60 * 1000; // "no app-open within 4h" = an ignore
 const STRIKE_LIMIT = 3;                       // 3 consecutive ignores → auto-pause
 
+const zeroStrikes = (): Record<ReminderKind, number> => ({ breakfast: 0, lunch: 0, snack: 0, dinner: 0, water: 0 });
+const noPauses = (): Record<ReminderKind, boolean> => ({ breakfast: false, lunch: false, snack: false, dinner: false, water: false });
+
 const DEFAULT_META: ReminderMeta = {
   permissionRequested: false,
   nudgeDismissed: false,
-  strikes: { midday: 0, evening: 0 },
-  paused: { midday: false, evening: false },
+  strikes: zeroStrikes(),
+  paused: noPauses(),
   lastAppOpen: null,
   loggedDays: [],
 };
@@ -87,7 +105,8 @@ const DEFAULT_META: ReminderMeta = {
 
 export async function getReminderSettings(): Promise<ReminderSettings> {
   try {
-    const raw = (await AsyncStorage.getItem(SETTINGS_KEY)) ?? (await AsyncStorage.getItem(SETTINGS_KEY_V1));
+    const raw = (await AsyncStorage.getItem(SETTINGS_KEY)) ?? (await AsyncStorage.getItem(SETTINGS_KEY_V2))
+      ?? (await AsyncStorage.getItem(SETTINGS_KEY_V1));
     if (!raw) return normalizeSettings(null);
     return normalizeSettings(JSON.parse(raw));
   } catch {
@@ -102,20 +121,30 @@ async function writeSettings(s: ReminderSettings): Promise<void> {
 export async function getReminderMeta(): Promise<ReminderMeta> {
   try {
     const raw = (await AsyncStorage.getItem(META_KEY)) ?? (await AsyncStorage.getItem(META_KEY_V1));
-    if (!raw) return { ...DEFAULT_META, strikes: { ...DEFAULT_META.strikes }, paused: { ...DEFAULT_META.paused } };
+    if (!raw) return { ...DEFAULT_META, strikes: zeroStrikes(), paused: noPauses() };
     const p = JSON.parse(raw) as Partial<ReminderMeta> & { strikes?: Record<string, number>; paused?: Record<string, boolean> };
-    // v1 meta kept per-type strikes under 'meals'; a fresh start is the honest
-    // mapping (the kinds changed), so only the flags and dates carry over.
+    // v2 counted Midday/Evening: they carry over as lunch/dinner, like the
+    // settings. v1 kept strikes under 'meals': a fresh start for those.
+    const strikes = zeroStrikes();
+    const paused = noPauses();
+    for (const k of KINDS) {
+      strikes[k] = Number(p.strikes?.[k] ?? 0) || 0;
+      paused[k] = !!p.paused?.[k];
+    }
+    strikes.lunch ||= Number(p.strikes?.midday ?? 0) || 0;
+    strikes.dinner ||= Number(p.strikes?.evening ?? 0) || 0;
+    paused.lunch ||= !!p.paused?.midday;
+    paused.dinner ||= !!p.paused?.evening;
     return {
       permissionRequested: !!p.permissionRequested,
       nudgeDismissed: !!p.nudgeDismissed,
-      strikes: { midday: p.strikes?.midday ?? 0, evening: p.strikes?.evening ?? 0 },
-      paused: { midday: !!p.paused?.midday, evening: !!p.paused?.evening },
+      strikes,
+      paused,
       lastAppOpen: typeof p.lastAppOpen === 'number' ? p.lastAppOpen : null,
       loggedDays: Array.isArray(p.loggedDays) ? p.loggedDays.filter((d): d is string => typeof d === 'string') : [],
     };
   } catch {
-    return { ...DEFAULT_META, strikes: { ...DEFAULT_META.strikes }, paused: { ...DEFAULT_META.paused } };
+    return { ...DEFAULT_META, strikes: zeroStrikes(), paused: noPauses() };
   }
 }
 
@@ -129,7 +158,7 @@ async function ensureAndroidChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
   await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
     name: 'Reminders',
-    description: 'Optional midday and evening nudges to log. Scheduled on this phone.',
+    description: 'Optional meal and water nudges. Scheduled on this phone.',
     importance: Notifications.AndroidImportance.DEFAULT,
     lightColor: '#4C7C63',
     sound: null,
@@ -183,6 +212,17 @@ async function todaysRows(): Promise<{ meal_type: string | null; logged_at: stri
   }
 }
 
+/** Has today's water goal been met? Unknown (offline, no profile) → false, so
+ *  a nudge is never dropped on a guess. */
+async function waterGoalMetToday(): Promise<boolean> {
+  try {
+    const [profile, water] = await Promise.all([getProfile(), getWaterToday()]);
+    return goalMet(water.ml, waterSettingsFrom(profile));
+  } catch {
+    return false;
+  }
+}
+
 async function rescheduleAll(): Promise<void> {
   const perm = await Notifications.getPermissionsAsync();
   await Notifications.cancelAllScheduledNotificationsAsync();
@@ -190,14 +230,12 @@ async function rescheduleAll(): Promise<void> {
   await ensureAndroidChannel();
 
   const [settings, meta] = await Promise.all([getReminderSettings(), getReminderMeta()]);
-  const effective: ReminderSettings = {
-    midday: { ...settings.midday, enabled: settings.midday.enabled && !meta.paused.midday },
-    evening: { ...settings.evening, enabled: settings.evening.enabled && !meta.paused.evening },
-  };
-  if (!effective.midday.enabled && !effective.evening.enabled) return;
+  const effective: ReminderSettings = { ...settings };
+  for (const k of MEAL_KINDS) effective[k] = { ...settings[k], enabled: settings[k].enabled && !meta.paused[k] };
+  if (!KINDS.some((k) => effective[k].enabled)) return;
 
   const now = new Date();
-  const skip = skipsFor(await todaysRows(), now);
+  const skip = skipsFor(await todaysRows(), now, effective.water.enabled ? await waterGoalMetToday() : false);
   const jobs = plannedOccurrences(effective, now, skip);
 
   await Promise.all(
@@ -231,7 +269,9 @@ export async function sendTestNotification(): Promise<void> {
 
 // ── Auto-pause accounting + the app-active entry point ─────────────────────────
 
-function occurrencesOnDay(s: ReminderSettings, kind: ReminderKind, day: Date): Date[] {
+// Auto-pause counts MEAL reminders only. Water fires every 1–3 h by design;
+// "three ignored in a row" would switch it off within one afternoon.
+function occurrencesOnDay(s: ReminderSettings, kind: MealKind, day: Date): Date[] {
   if (!s[kind].enabled) return [];
   const [h, m] = s[kind].time.split(':').map((x) => parseInt(x, 10));
   const d = new Date(day);
@@ -246,7 +286,7 @@ function endOfDay(ms: number): number {
 }
 
 // Latest fire instant ≤ now (look back 2 days) — for the "opened within 4h" check.
-function mostRecentFireBefore(s: ReminderSettings, kind: ReminderKind, nowMs: number): number | null {
+function mostRecentFireBefore(s: ReminderSettings, kind: MealKind, nowMs: number): number | null {
   let best: number | null = null;
   const cur = new Date(nowMs);
   cur.setHours(0, 0, 0, 0);
@@ -262,7 +302,7 @@ function mostRecentFireBefore(s: ReminderSettings, kind: ReminderKind, nowMs: nu
 
 // Count fire instants in (fromMs, toMs], capped at STRIKE_LIMIT. Bounded lookback
 // of 14 days keeps this cheap for a long-absent user.
-function firesBetween(s: ReminderSettings, kind: ReminderKind, fromMs: number, toMs: number): number {
+function firesBetween(s: ReminderSettings, kind: MealKind, fromMs: number, toMs: number): number {
   let count = 0;
   const cur = new Date(Math.max(fromMs, toMs - 14 * 864e5));
   cur.setHours(0, 0, 0, 0);
@@ -304,7 +344,7 @@ export async function onRemindersAppActive(): Promise<void> {
     const perm = await Notifications.getPermissionsAsync();
 
     if (perm.status === 'granted' && meta.lastAppOpen != null) {
-      for (const kind of KINDS) {
+      for (const kind of MEAL_KINDS) {
         if (!settings[kind].enabled || meta.paused[kind]) continue;
         const recent = mostRecentFireBefore(settings, kind, nowMs);
         if (recent != null && nowMs - recent <= IGNORE_WINDOW_MS) {
@@ -333,15 +373,19 @@ export async function onRemindersAppActive(): Promise<void> {
 
 // ── Settings-screen API ────────────────────────────────────────────────────────
 
-/** Persist a settings patch (times clamped to daytime) and reschedule. */
-export async function updateReminderSettings(patch: Partial<Record<ReminderKind, Partial<ReminderSettings[ReminderKind]>>>): Promise<ReminderSettings> {
+export type ReminderPatch = Partial<Record<MealKind, Partial<ReminderSlot>>> & { water?: Partial<WaterReminder> };
+
+/** Persist a settings patch (times clamped to daytime; water start ≤ end) and reschedule. */
+export async function updateReminderSettings(patch: ReminderPatch): Promise<ReminderSettings> {
   const cur = await getReminderSettings();
-  const next: ReminderSettings = {
-    midday: { ...cur.midday, ...patch.midday },
-    evening: { ...cur.evening, ...patch.evening },
-  };
-  next.midday.time = clampToDaytime(next.midday.time);
-  next.evening.time = clampToDaytime(next.evening.time);
+  const next: ReminderSettings = { ...cur, water: { ...cur.water, ...patch.water } };
+  for (const k of MEAL_KINDS) {
+    next[k] = { ...cur[k], ...patch[k] };
+    next[k].time = clampToDaytime(next[k].time);
+  }
+  next.water.start = clampToDaytime(next.water.start);
+  next.water.end = clampToDaytime(next.water.end);
+  if (minutesOf(next.water.end) < minutesOf(next.water.start)) next.water.end = next.water.start;
   await writeSettings(next);
   await syncReminders();
   return next;
@@ -372,11 +416,12 @@ export async function shouldOfferRemindersNudge(): Promise<boolean> {
   return perm.status === 'undetermined';
 }
 
-/** "Yes" on the card: ask the OS, and on grant turn both reminders on. */
+/** "Yes" on the Home card: ask the OS, and on grant turn on lunch and dinner —
+ *  the two the card has always offered (formerly Midday/Evening). */
 export async function enableBothReminders(): Promise<Notifications.PermissionStatus> {
   const status = await requestRemindersPermission();
   if (status === 'granted') {
-    await updateReminderSettings({ midday: { enabled: true }, evening: { enabled: true } });
+    await updateReminderSettings({ lunch: { enabled: true }, dinner: { enabled: true } });
   }
   return status;
 }

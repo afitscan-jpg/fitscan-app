@@ -21,6 +21,8 @@ import Reanimated, {
   Easing as REasing,
   Extrapolation,
   interpolate,
+  runOnJS,
+  useAnimatedReaction,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -44,7 +46,10 @@ import { WeightCard } from '@/components/weight-card';
 import { useCountUp } from '@/hooks/use-count-up';
 import { BrandMark } from '@/components/brand/brand-mark';
 import { Breathe } from '@/components/motion/breathe';
+import { ShareDayCard } from '@/components/share-day-card';
 import { useLogsChanged } from '@/hooks/use-logs-changed';
+import { buildShareCard, FIRST_SHARE_NOTE } from '@/lib/share-day';
+import { shareDayCard } from '@/lib/share-day-capture';
 import { CIcon } from '@/components/CalibretaIcon';
 import { Icon } from '@/components/Icon';
 import { C, Fonts, Gradients, Radius, RingGradient, Shadow, Spacing } from '@/constants/theme';
@@ -1483,6 +1488,10 @@ export default function HomeScreen() {
   const logRef           = useRef<TodayEntry[]>([]);
   const pendingRevealRef = useRef<Set<string> | null>(null);
   const [revealIds, setRevealIds] = useState<Set<string>>(() => new Set());
+  // "Share my day": the card is rendered offscreen and captured on demand.
+  const shareCardRef = useRef<View>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareNote, setShareNote] = useState(false);   // one-time privacy line under the first share
   const rowRefs          = useRef(new Map<string, View>());
   const viewportRef      = useRef<View>(null);
   const scrollRef        = useAnimatedRef<Reanimated.ScrollView>();
@@ -1712,6 +1721,34 @@ export default function HomeScreen() {
       });
     });
   }, [reducedMotion, scrollRef, scrollY]);
+
+  // The compact header is display-only while it fades in; its Share icon becomes
+  // tappable only once the bar is fully on (scrolled past the greeting).
+  const [compactOn, setCompactOn] = useState(false);
+  useAnimatedReaction(
+    () => scrollY.value >= 150,
+    (on, prev) => { if (on !== prev) runOnJS(setCompactOn)(on); },
+    [scrollY],
+  );
+
+  // Share my day: capture the offscreen card → PNG → share sheet. No animation
+  // on this path; errors say what happened and nothing else changes.
+  const shareModel = buildShareCard(log, totals, ringTarget, new Date());
+  const canShare = log.length > 0 && !sharing;
+  async function handleShareDay() {
+    if (!canShare) return;
+    setSharing(true);
+    try {
+      const first = await shareDayCard(shareCardRef);
+      if (first) setShareNote(true);
+    } catch (e) {
+      Alert.alert('Couldn’t share', e instanceof Error && e.name === 'ShareUnavailableError'
+        ? 'Sharing isn’t available on this device.'
+        : 'Something went wrong making the picture. Please try again.');
+    } finally {
+      setSharing(false);
+    }
+  }
 
   // After the focus reload lands: wait ~400 ms for the ring's count-up, then
   // scroll (if needed) and wash every new row; the wash flag clears after it ends.
@@ -1991,6 +2028,15 @@ export default function HomeScreen() {
                     </View>
                   ))
                 )}
+                {log.length > 0 ? (
+                  <View>
+                    <Pressable onPress={handleShareDay} disabled={!canShare} style={hs.shareRow} accessibilityRole="button" accessibilityLabel="Share my day">
+                      <Icon name="share" color={C.green} size={16} strokeWidth={2.2} />
+                      <Text style={hs.shareRowText}>{sharing ? 'Making the picture…' : 'Share my day'}</Text>
+                    </Pressable>
+                    {shareNote ? <Text style={hs.shareNote}>{FIRST_SHARE_NOTE}</Text> : null}
+                  </View>
+                ) : null}
               </View>
 
               {/* Workouts logged today (nothing rendered when empty) */}
@@ -2014,10 +2060,31 @@ export default function HomeScreen() {
 
         {/* v2 §6 — pinned compact header, fades/slides in as the greeting leaves.
             Display-only (pointerEvents none) so it never intercepts a touch. */}
-        <Reanimated.View pointerEvents="none" style={[hs.compactBar, compactStyle]}>
+        <Reanimated.View pointerEvents={compactOn ? 'box-none' : 'none'} style={[hs.compactBar, compactStyle]}>
           <BrandMark size={22} color={C.green} />
           <Text style={hs.compactTitle} numberOfLines={1}>{greeting()}</Text>
+          {log.length > 0 ? (
+            <Pressable
+              onPress={handleShareDay}
+              disabled={!compactOn || !canShare}
+              hitSlop={10}
+              style={hs.compactShare}
+              accessibilityRole="button"
+              accessibilityLabel="Share my day"
+            >
+              <Icon name="share" color={C.green} size={20} strokeWidth={2} />
+            </Pressable>
+          ) : null}
         </Reanimated.View>
+
+        {/* Offscreen share card: laid out at full size, never visible, captured on demand. */}
+        {log.length > 0 ? (
+          <View style={hs.shareOffscreen} pointerEvents="none" collapsable={false}>
+            <View ref={shareCardRef} collapsable={false}>
+              <ShareDayCard model={shareModel} />
+            </View>
+          </View>
+        ) : null}
       </SafeAreaView>
 
       {/* Ink-drop tap ripple (fluid layer) — sits above content, never blocks it */}
@@ -2116,6 +2183,11 @@ const hs = StyleSheet.create({
     borderBottomColor: C.cardBorder,
   },
   compactTitle: { fontFamily: Fonts?.display ?? 'system', fontSize: 17, color: C.ink, letterSpacing: -0.2, flex: 1 },
+  compactShare: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  shareOffscreen: { position: 'absolute', top: 0, left: -4000, width: 1080, height: 1350, opacity: 0 },
+  shareRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, marginTop: 2 },
+  shareRowText: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 14, fontWeight: '600', color: C.green },
+  shareNote: { fontFamily: Fonts?.body ?? 'system', fontSize: 12.5, color: C.inkSoft, textAlign: 'center', lineHeight: 18, marginTop: 2 },
   greet:      { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingTop: 8, marginBottom: 4 },
   greetOrigin:{ transformOrigin: 'top' },
   greetLeft:  { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },

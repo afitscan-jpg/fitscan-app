@@ -14,16 +14,17 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState as RNAppState, DeviceEventEmitter, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState as RNAppState, DeviceEventEmitter, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import AppTabs from '@/components/app-tabs';
 import { AssistantFab } from '@/components/assistant-fab';
 import { ToastProvider } from '@/components/toast';
 import { SplashSting } from '@/components/splash-sting';
 import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
-import { C } from '@/constants/theme';
-import { getProfile } from '@/lib/db';
+import { C, Fonts, Radius } from '@/constants/theme';
+import { getProfile, readProfileCache } from '@/lib/db';
+import { launchState } from '@/lib/launch-state';
 import { initFeedback } from '@/lib/feedback';
 import { onRemindersAppActive, REMINDER_DATA_KEY, reminderTapHref } from '@/lib/reminders';
 import { noteAppOpened } from '@/lib/review-prompt';
@@ -38,7 +39,7 @@ import { WakingBanner } from '@/components/waking-banner';
 
 export const REONBOARD_EVENT = 'fitscan:reonboard';
 
-type AppState = 'loading' | 'onboarding' | 'ready';
+type AppState = 'loading' | 'onboarding' | 'ready' | 'offline';
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -65,19 +66,22 @@ export default function RootLayout() {
     }
   }, [appState]);
 
-  useEffect(() => {
-    async function init() {
-      try {
-        await ensureSession();
-        const profile = await getProfile();
-        setAppState(profile?.onboarded ? 'ready' : 'onboarding');
-      } catch (e) {
-        console.warn('[init] error', e);
-        setAppState('onboarding');
-      }
+  // Launch: the server's profile decides. If it can't be read (offline, captive
+  // portal), the profile last read on this device decides; with none, a retry
+  // screen — never onboarding, which would overwrite a real profile (F-08).
+  const init = useCallback(async () => {
+    let sessionUserId: string | null = null;
+    try {
+      sessionUserId = await ensureSession();
+      const profile = await getProfile();
+      setAppState(launchState({ fetched: true, profile, cached: null, sessionUserId }));
+    } catch (e) {
+      console.warn('[init] error', e);
+      const cached = await readProfileCache();
+      setAppState(launchState({ fetched: false, cached, sessionUserId }));
     }
-    init();
   }, []);
+  useEffect(() => { void init(); }, [init]);
 
   // Preload the tick sound + load the "Sounds & haptics" preference + set the
   // audio mode (respect the silent switch). Fire-and-forget; never blocks.
@@ -128,6 +132,24 @@ export default function RootLayout() {
     );
   }
 
+  if (appState === 'offline') {
+    return (
+      <View style={styles.splash}>
+        <StatusBar style="dark" />
+        <Text style={styles.offlineTitle}>Can’t reach Calibreta</Text>
+        <Text style={styles.offlineBody}>Check your connection. Nothing on your account has changed.</Text>
+        <Pressable
+          style={styles.offlineBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Try again"
+          onPress={() => { setAppState('loading'); void init(); }}
+        >
+          <Text style={styles.offlineBtnText}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   if (appState === 'onboarding') {
     return (
       <>
@@ -161,4 +183,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  offlineTitle: { fontFamily: Fonts.display, fontSize: 22, color: C.ink, marginBottom: 8, textAlign: 'center' },
+  offlineBody: { fontFamily: Fonts.body, fontSize: 15, color: C.inkSoft, textAlign: 'center', paddingHorizontal: 32, marginBottom: 20 },
+  offlineBtn: { backgroundColor: C.green, borderRadius: Radius.pill, paddingHorizontal: 28, minHeight: 48, justifyContent: 'center' },
+  offlineBtnText: { fontFamily: Fonts.bodySemi, fontSize: 16, color: '#fff' },
 });

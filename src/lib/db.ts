@@ -2,6 +2,9 @@
 // All reads/writes the app needs. RLS guarantees a user only ever touches
 // their own rows, so we never filter by user manually on reads.
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+import { PROFILE_CACHE_KEY, parseProfileCache, profileCacheFrom, type ProfileCache } from './launch-state';
 import { emitLogsChanged } from './log-events';
 import { supabase } from './supabase';
 
@@ -96,8 +99,25 @@ async function currentUserId(): Promise<string> {
 export async function getProfile(): Promise<Profile | null> {
   const { data, error } = await supabase.from('profiles').select('*').maybeSingle();
   if (error) throw error;
+  rememberProfile(data as Profile | null);
   return data as Profile | null;
 }
+
+// The last profile read, on the device: an offline launch opens Home for an
+// onboarded user instead of onboarding (lib/launch-state.ts, audit v2 F-08).
+function rememberProfile(p: Profile | null): void {
+  const c = profileCacheFrom(p as { id?: string; onboarded?: boolean } | null);
+  if (c) AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(c)).catch(() => {});
+}
+
+export async function readProfileCache(): Promise<ProfileCache | null> {
+  try { return parseProfileCache(await AsyncStorage.getItem(PROFILE_CACHE_KEY)); } catch { return null; }
+}
+
+// Sign-out ("Start fresh", log out) ends that user on this device: forget them.
+supabase.auth.onAuthStateChange((event) => {
+  if (event === 'SIGNED_OUT') AsyncStorage.removeItem(PROFILE_CACHE_KEY).catch(() => {});
+});
 
 /**
  * Update the maintenance-calc inputs (and language, etc).
@@ -113,6 +133,7 @@ export async function updateProfile(patch: Partial<Profile>): Promise<Profile> {
     .select('*')
     .single();
   if (error) throw error;
+  rememberProfile(data as Profile);   // onboarding's final write sets onboarded: true
   return data as Profile;
 }
 

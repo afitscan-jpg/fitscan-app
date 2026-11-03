@@ -18,7 +18,7 @@ import { SkeletonPulse } from '@/components/skeleton-pulse';
 import { Icon } from '@/components/Icon';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import { logFood, type MealType } from '@/lib/db';
-import { authFetch, PaywallError } from '@/lib/api';
+import { authFetch, PaywallError, PLAN_SLOW_HINT_MS, PLAN_TIMEOUT_MS } from '@/lib/api';
 import {
   hasRetryableFailure,
   logAllSettled,
@@ -476,6 +476,15 @@ export default function PlanScreen() {
   // locked meal must keep its log record wherever it lands.
   const [loggedMeals, setLoggedMeals] = useState<Map<MealType, MealLogResult>>(new Map());
   const [swapping, setSwapping] = useState<MealType | null>(null);
+  // A plan or swap past PLAN_SLOW_HINT_MS says it is still working, so a slow
+  // model call is not mistaken for a hang (the request itself waits 90 s).
+  const [slow, setSlow] = useState(false);
+  const busy = loading || swapping != null;
+  useEffect(() => {
+    if (!busy) return;
+    const t = setTimeout(() => setSlow(true), PLAN_SLOW_HINT_MS);
+    return () => clearTimeout(t);
+  }, [busy]);
   const [swapError, setSwapError] = useState<MealType | null>(null);
   // The date the plan on screen is for (from the server; tomorrow until it answers).
   const [planDate, setPlanDate] = useState<string>(() => localTomorrowISO());
@@ -491,12 +500,14 @@ export default function PlanScreen() {
     // flip into the loading/error states, just swap the result in on success.
     const silent = opts.silent ?? false;
     if (!silent) {
+      setSlow(false);
       setLoading(true);
       setError(false);
     }
     try {
       const res = await authFetch('/insights/plan', {
         method: 'POST',
+        timeoutMs: PLAN_TIMEOUT_MS,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...(force ? { force: true } : {}),
@@ -663,11 +674,13 @@ export default function PlanScreen() {
 
   async function swapMeal(mealType: MealType) {
     if (swapping || loading) return;
+    setSlow(false);
     setSwapping(mealType);
     setSwapError(null);
     try {
       const res = await authFetch('/insights/plan/swap', {
         method: 'POST',
+        timeoutMs: PLAN_TIMEOUT_MS,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           meal_type: mealType,
@@ -755,7 +768,9 @@ export default function PlanScreen() {
           {loading ? (
             <>
               <Text style={s.loadingMsg}>
-                Building tomorrow&apos;s plan — this takes ~20 seconds the first time.
+                {slow
+                  ? 'Still working on it — a busy planner can take up to a minute.'
+                  : 'Building tomorrow’s plan — this takes ~20 seconds the first time.'}
               </Text>
               <SkeletonPulse style={sk.totals} />
               <SkeletonMealCard />
@@ -797,6 +812,10 @@ export default function PlanScreen() {
 
               {plan.target_basis && TARGET_BASIS_CAPTION[plan.target_basis] ? (
                 <Text style={s.targetCaption}>{TARGET_BASIS_CAPTION[plan.target_basis]}</Text>
+              ) : null}
+
+              {swapping && slow ? (
+                <Text style={s.loadingMsg}>Still swapping — this can take up to a minute.</Text>
               ) : null}
 
               {plan.meals.map((meal, i) => (

@@ -24,6 +24,11 @@ export class TimeoutError extends Error {
 
 // The normal ceiling for a request to a server that is known to be up.
 const REQUEST_TIMEOUT_MS = 45000;
+/** The planner (POST /insights/plan, /plan/swap) runs a model call and can take
+ *  longer than one text log: measured p95 54 s on 2026-11-03 (audit v2 A-M1).
+ *  Its screen shows a "still working" line after PLAN_SLOW_HINT_MS. */
+export const PLAN_TIMEOUT_MS = 90000;
+export const PLAN_SLOW_HINT_MS = 15000;
 
 // fetch() with a hard timeout via AbortController. On timeout, throws TimeoutError
 // (a slow/hung backend no longer freezes the screen). Other fetch errors pass through.
@@ -32,9 +37,9 @@ const REQUEST_TIMEOUT_MS = 45000;
 // after a /health ping went unanswered) the request gets the full cold-start
 // budget instead — a measured cold start was 102 s, and a 45 s limit turned
 // every one of them into an error. See backend-health.ts.
-async function fetchWithTimeout(input: string, init: RequestInit = {}): Promise<Response> {
+async function fetchWithTimeout(input: string, init: RequestInit = {}, normalMs = REQUEST_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), requestBudgetMs(REQUEST_TIMEOUT_MS));
+  const timer = setTimeout(() => controller.abort(), requestBudgetMs(normalMs));
   try {
     const res = await fetch(input, { ...init, signal: controller.signal });
     markBackendAwake();          // any answer at all means the server is up
@@ -172,7 +177,10 @@ async function currentAccessToken(): Promise<string> {
  * once and retries once. Returns the raw Response so callers keep their own
  * res.ok / res.json() handling.
  */
-export async function authFetch(path: string, options: RequestInit = {}): Promise<Response> {
+export async function authFetch(
+  path: string,
+  { timeoutMs, ...options }: RequestInit & { timeoutMs?: number } = {},
+): Promise<Response> {
   const run = (token: string) =>
     fetchWithTimeout(`${API_URL}${path}`, {
       ...options,
@@ -180,7 +188,7 @@ export async function authFetch(path: string, options: RequestInit = {}): Promis
         ...(options.headers ?? {}),
         Authorization: `Bearer ${token}`,
       },
-    });
+    }, timeoutMs ?? REQUEST_TIMEOUT_MS);
 
   let res = await run(await currentAccessToken());
 

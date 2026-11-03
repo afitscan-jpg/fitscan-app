@@ -18,6 +18,7 @@ export type IconName =
   | 'verified'
   | 'mic'
   | 'camera'
+  | 'image'
   | 'gear'
   | 'pencil'
   | 'refresh'
@@ -151,6 +152,15 @@ export function Icon({ name, color = '#16241D', size = 22, strokeWidth = 1.75 }:
         <Svg width={size} height={size} viewBox="0 0 24 24">
           <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" {...p} />
           <Circle cx={12} cy={13} r={4} stroke={color} strokeWidth={strokeWidth} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'image':
+      // A photo: frame, sun, hill (feather "image").
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" {...p} />
+          <Circle cx={8.5} cy={8.5} r={1.5} stroke={color} strokeWidth={strokeWidth} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          <Path d="M21 15l-5-5L5 21" {...p} />
         </Svg>
       );
     case 'gear':

@@ -20,6 +20,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 
 import { C, Fonts, Spacing } from '@/constants/theme';
+import { RETAIL_BARCODE_TYPES, validRetailBarcode } from '@/lib/barcode';
 import { fetchScan, formatDiag } from '@/lib/scan';
 import { logSuccess } from '@/lib/feedback';
 import { scanResultStore } from '@/lib/scan-result-store';
@@ -111,6 +112,13 @@ export default function ScanScreen() {
     sawDecode.current = true;      // C2: the decoder is alive — clear the hint
     setNoDecode(false);
     if (isBusy.current) return;
+    // Only a real retail barcode (right symbology, length and GS1 check digit)
+    // goes to the server. A damaged read is dropped and the camera keeps going.
+    const code = validRetailBarcode(scan.data, scan.type);
+    if (!code) {
+      devLog('[Scanner] dropped read:', scan.data, '| type:', scan.type);
+      return;
+    }
     isBusy.current = true;
     setScanState('loading');
     setErrorMsg(null);
@@ -126,13 +134,15 @@ export default function ScanScreen() {
       return;
     }
 
-    devLog('[Scanner] → GET', `${apiUrl}/scan/${scan.data}`);
+    devLog('[Scanner] → GET', `${apiUrl}/scan/${code}`);
 
     try {
-      const outcome = await fetchScan(scan.data);
-      // C1: ONE structured line per scan, always, whatever the outcome. This is
-      // what turns "the scanner isn't working" into something diagnosable.
-      devLog('[scan]', formatDiag(outcome.diag), JSON.stringify(outcome.diag));
+      const outcome = await fetchScan(code);
+      // C1: ONE structured line per scan, always, whatever the outcome — in
+      // release builds too (logcat tag ReactNativeJS), so a field report is one
+      // `adb logcat | grep '\[scan\]'` away. Barcode, status, OFF status and
+      // timing only: nothing about the user.
+      console.info('[scan]', formatDiag(outcome.diag));
       // Every outcome carries its diag to the result screen — the screens that
       // need it most are the ones with no result to show.
       scanResultStore.setDiag(outcome.diag);
@@ -212,7 +222,7 @@ export default function ScanScreen() {
         style={StyleSheet.absoluteFill}
         facing="back"
         barcodeScannerSettings={{
-          barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'],
+          barcodeTypes: [...RETAIL_BARCODE_TYPES],
         }}
         onBarcodeScanned={scanState === 'idle' ? handleBarcode : undefined}
       />

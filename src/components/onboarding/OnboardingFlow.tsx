@@ -370,8 +370,14 @@ function GoalStep({
     const heightNum = parseFloat(height);
     const weightNum = parseFloat(weight);
 
-    if (!ageNum || ageNum < 10 || ageNum > 120) {
-      Alert.alert('Please enter a valid age (10–120).');
+    // Play / privacy policy: not for under-13s. The floor here and the policy
+    // page must say the same thing.
+    if (ageNum && ageNum < 13) {
+      Alert.alert('Calibreta is for ages 13 and up.');
+      return;
+    }
+    if (!ageNum || ageNum > 120) {
+      Alert.alert('Please enter a valid age (13–120).');
       return;
     }
     if (!heightNum || heightNum < 100 || heightNum > 250) {

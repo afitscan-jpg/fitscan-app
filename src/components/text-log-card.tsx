@@ -5,6 +5,7 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-spe
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { SelectChip } from '@/components/motion/select-chip';
 import { Icon } from '@/components/Icon';
+import { ReportEstimateSheet, type ReportTarget } from '@/components/report-estimate-sheet';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import { PaywallError } from '@/lib/api';
 import { mealTypeForNow, type MealType } from '@/lib/db';
@@ -150,7 +151,14 @@ function HeldRow({
   );
 }
 
-function ResultRow({ item }: { item: TextLogItem }) {
+/** An AI-derived number the user may want to flag: the estimate tiers, or a
+ *  verified food shown as a range (band low). Verified point values have
+ *  nothing to report through this path — the number is the source's. */
+function isEstimate(item: TextLogItem): boolean {
+  return item.provenance === 'ai_estimate' || item.provenance === 'analog_estimate' || item.band === 'low';
+}
+
+function ResultRow({ item, onReport }: { item: TextLogItem; onReport?: () => void }) {
   const pill = pillFor(item.provenance);
   return (
     <View style={s.row}>
@@ -176,6 +184,13 @@ function ResultRow({ item }: { item: TextLogItem }) {
       </View>
 
       {item.modifier_note ? <Text style={s.modNote}>{item.modifier_note}</Text> : null}
+
+      {/* Play AI-content policy: every AI estimate can be flagged in-app. */}
+      {onReport ? (
+        <Pressable onPress={onReport} hitSlop={8} style={s.reportBtn} accessibilityRole="button" accessibilityLabel={`Report the estimate for ${item.name}`}>
+          <Text style={s.reportText}>Report this estimate</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -203,6 +218,19 @@ export function TextLogCard({
   const [meal, setMeal] = useState<MealType>(() => mealTypeForNow());
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TextLogResponse | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  // Diary row id per item, when the backend wrote one. food_log_ids is in the
+  // order of the items it wrote: every item with a number that was not held
+  // for confirmation (log_router._write_food_logs skips exactly those two).
+  const logIdByIndex: (string | null)[] = [];
+  if (result) {
+    const ids = result.food_log_ids ?? [];
+    let k = 0;
+    for (const it of result.items) {
+      const written = it.kcal != null && !it.requires_confirmation;
+      logIdByIndex.push(written ? ids[k++] ?? null : null);
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [micPulse] = useState(() => new Animated.Value(1));
@@ -419,6 +447,8 @@ export function TextLogCard({
         )}
       </AnimatedPressable>
 
+      <ReportEstimateSheet target={reportTarget} onClose={() => setReportTarget(null)} />
+
       {result ? (
         <View style={s.results}>
           {result.items.length === 0 ? (
@@ -433,7 +463,13 @@ export function TextLogCard({
                   onLogged={() => onLogged?.()}
                 />
               ) : (
-                <ResultRow key={`${item.name}-${i}`} item={item} />
+                <ResultRow
+                  key={`${item.name}-${i}`}
+                  item={item}
+                  onReport={isEstimate(item)
+                    ? () => setReportTarget({ surface: 'text', logId: logIdByIndex[i] ?? null, itemName: item.name, itemKcal: item.kcal, provenance: String(item.provenance) })
+                    : undefined}
+                />
               ),
             )
           )}
@@ -629,6 +665,8 @@ const s = StyleSheet.create({
     color: C.inkSoft,
   },
   modNote: { fontFamily: Fonts?.body ?? 'system', fontSize: 11.5, color: C.inkSoft, lineHeight: 16 },
+  reportBtn: { alignSelf: 'flex-start', marginTop: 6, paddingVertical: 2 },
+  reportText: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 12, fontWeight: '600', color: C.inkSoft, textDecorationLine: 'underline' },
 
   totalRow: {
     flexDirection: 'row',

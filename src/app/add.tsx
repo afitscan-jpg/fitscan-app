@@ -40,6 +40,7 @@ import { LogAgain } from '@/components/log-again';
 import { afterLogSuccess } from '@/lib/success-moments';
 import { logSuccess, tap } from '@/lib/feedback';
 import { KeyboardSheet } from '@/components/keyboard-sheet';
+import { ReportEstimateSheet, type ReportTarget } from '@/components/report-estimate-sheet';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -165,6 +166,8 @@ export default function AddFoodScreen() {
   const [aiInlineMsg, setAiInlineMsg] = useState<string | null>(null);
   const stageTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [aiSheet,     setAiSheet]     = useState<AiSheet | null>(null);
+  // "Report this estimate" on a photo-sheet row (Play AI-content policy).
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   // Photo sheet sizing — see sheet-snap.ts for why the sheet gets a DEFINITE
   // height. Two measurements here: the chrome above the list and the list's
   // content. The pinned footer (which overlays the list) is measured by
@@ -921,6 +924,7 @@ export default function AddFoodScreen() {
                   onAmount={updateAiAmount}
                   onKcal={updateAiKcal}
                   onRemove={removeAiItem}
+                  onReport={(it) => setReportTarget({ surface: 'photo', logId: null, itemName: it.name, itemKcal: Math.round(computeAiNutr(it).kcal), provenance: 'ai_estimate' })}
                 />
               ))}
 
@@ -998,6 +1002,9 @@ export default function AddFoodScreen() {
         )}
       </KeyboardSheet>
 
+      {/* A second Modal above the photo sheet; closes back to it. */}
+      <ReportEstimateSheet target={reportTarget} onClose={() => setReportTarget(null)} />
+
       <PaywallSheet error={paywall} onClose={() => setPaywall(null)} />
     </View>
   );
@@ -1030,6 +1037,7 @@ function AiConfirmItem({
   onAmount,
   onKcal,
   onRemove,
+  onReport,
 }: {
   item: AiItem;
   /** A3: what happened to THIS row on the last "Log all". Undefined = not tried
@@ -1039,6 +1047,8 @@ function AiConfirmItem({
   onAmount: (id: string, amount: number) => void;
   onKcal: (id: string, kcal: number) => void;
   onRemove: (id: string) => void;
+  /** Flag this estimate (every photo row is an AI estimate). */
+  onReport: (item: AiItem) => void;
 }) {
   const nutr          = computeAiNutr(item);
   const displayedKcal = Math.round(nutr.kcal);
@@ -1158,6 +1168,10 @@ function AiConfirmItem({
           <Text style={s.unitLabel}>kcal</Text>
         </View>
       </View>
+      {/* Play AI-content policy: every AI estimate can be flagged in-app. */}
+      <Pressable onPress={() => onReport(item)} hitSlop={8} style={s.aiReportBtn} accessibilityRole="button" accessibilityLabel={`Report the estimate for ${item.name}`}>
+        <Text style={s.aiReportText}>Report this estimate</Text>
+      </Pressable>
     </View>
   );
 }
@@ -1621,6 +1635,8 @@ const s = StyleSheet.create({
     lineHeight: 19,
     marginTop: 4,
   },
+  aiReportBtn: { alignSelf: 'flex-start', marginTop: 8, paddingVertical: 2 },
+  aiReportText: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 12, fontWeight: '600', color: C.inkSoft, textDecorationLine: 'underline' },
   aiClarify: {
     fontFamily: Fonts?.body ?? 'system',
     fontSize: 13.5,

@@ -70,7 +70,9 @@
       [
         "expo-notifications",
         {
-          "color": "#4C7C63"
+          "icon": "./assets/images/adaptive-icon-monochrome.png",
+          "color": "#4C7C63",
+          "defaultChannel": "reminders"
         }
       ],
       "expo-audio",
@@ -95,7 +97,8 @@
       ],
       "expo-image",
       "expo-web-browser",
-      "expo-asset"
+      "expo-asset",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true,

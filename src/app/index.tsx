@@ -77,7 +77,7 @@ import { getExerciseLogs, type ExerciseLog } from '@/lib/exercises';
 import { getAdaptiveTdee, type AdaptiveTdee } from '@/lib/me';
 import {
   dismissRemindersNudge,
-  requestRemindersPermission,
+  enableBothReminders,
   shouldOfferRemindersNudge,
   syncReminders,
 } from '@/lib/reminders';
@@ -1247,24 +1247,38 @@ function AccountNudge({ onPress, onDismiss }: { onPress: () => void; onDismiss: 
   );
 }
 
-// 3rd-logged-day offer for local reminders. Invitational, dismissible, one line —
-// reuses the account-nudge visual language.
+// One-time offer of local reminders after the FIRST successful log. "Yes" asks the
+// OS and turns both reminders on; "Not now" means we never ask again by ourselves
+// (Settings → Reminders is the only path after). Invitational, no streak talk.
 function RemindersNudge({ onEnable, onDismiss }: { onEnable: () => void; onDismiss: () => void }) {
   return (
-    <View style={ent$.nudge}>
-      <AnimatedPressable style={ent$.nudgeMain} onPress={onEnable}>
-        <Icon name="spark" color={C.greenInk} size={15} strokeWidth={2} />
-        <Text style={ent$.nudgeText} numberOfLines={2}>
-          Want gentle reminders? Mealtime nudges you can turn off anytime.
-        </Text>
-        <Icon name="arrow" color={C.greenInk} size={15} strokeWidth={2} />
-      </AnimatedPressable>
-      <Pressable onPress={onDismiss} hitSlop={10} style={ent$.nudgeClose} accessibilityLabel="Not now">
-        <Text style={ent$.nudgeCloseTxt}>×</Text>
-      </Pressable>
+    <View style={rn$.card}>
+      <View style={rn$.row}>
+        <Icon name="spark" color={C.greenInk} size={16} strokeWidth={2} />
+        <Text style={rn$.text}>Want a gentle nudge to log? You can turn it off any time.</Text>
+      </View>
+      <View style={rn$.btns}>
+        <AnimatedPressable style={rn$.yes} onPress={onEnable} accessibilityRole="button">
+          <Text style={rn$.yesText}>Yes</Text>
+        </AnimatedPressable>
+        <Pressable onPress={onDismiss} hitSlop={8} style={rn$.no} accessibilityRole="button">
+          <Text style={rn$.noText}>Not now</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
+
+const rn$ = StyleSheet.create({
+  card: { backgroundColor: C.greenSoft, borderRadius: Radius.lg, padding: 14, gap: 12, borderWidth: 1, borderColor: 'rgba(76,124,99,0.18)' },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  text: { flex: 1, fontFamily: Fonts?.body ?? 'system', fontSize: 14, color: C.greenInk, lineHeight: 20 },
+  btns: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  yes: { backgroundColor: C.green, borderRadius: Radius.pill, paddingHorizontal: 18, paddingVertical: 9 },
+  yesText: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 14, fontWeight: '600', color: '#fff' },
+  no: { paddingVertical: 9 },
+  noText: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 14, fontWeight: '600', color: C.greenInk },
+});
 
 function InsightUpsellCard({ onPress }: { onPress: () => void }) {
   return (
@@ -1568,7 +1582,7 @@ export default function HomeScreen() {
     if (a) setAdaptive(a);
   }, []);
 
-  // Whether to gently offer local reminders (≥3 logged days, never asked/dismissed).
+  // Whether to offer local reminders: after the first successful log, once.
   const loadRemindersNudge = useCallback(async () => {
     try { setRemindersNudge(await shouldOfferRemindersNudge()); } catch { /* ignore */ }
   }, []);
@@ -1833,10 +1847,10 @@ export default function HomeScreen() {
             />
           ) : null}
 
-          {/* 3rd-day reminders offer (permission-gated, invitational, dismissible) */}
+          {/* First-log reminders offer (permission-gated, invitational, one time) */}
           {remindersNudge ? (
             <RemindersNudge
-              onEnable={() => { setRemindersNudge(false); void requestRemindersPermission(); }}
+              onEnable={() => { setRemindersNudge(false); void enableBothReminders(); }}
               onDismiss={() => { setRemindersNudge(false); void dismissRemindersNudge(); }}
             />
           ) : null}

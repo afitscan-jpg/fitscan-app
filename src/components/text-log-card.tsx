@@ -6,15 +6,19 @@ import { AnimatedPressable } from '@/components/animated-pressable';
 import { SelectChip } from '@/components/motion/select-chip';
 import { Icon } from '@/components/Icon';
 import { ReportEstimateSheet, type ReportTarget } from '@/components/report-estimate-sheet';
+import { SourceSheet } from '@/components/source-sheet';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import { PaywallError } from '@/lib/api';
 import { mealTypeForNow, type MealType } from '@/lib/db';
+import { mealTotal, type MealTotalRow } from '@/lib/format-total';
 import {
   confirmLogItem,
   logTextFood,
   messageForLogError,
   NeedsConfirmationError,
+  questionChips,
   type TextLogItem,
+  type TextLogQuestion,
   type TextLogResponse,
 } from '@/lib/text-log';
 
@@ -151,6 +155,140 @@ function HeldRow({
   );
 }
 
+/**
+ * An ASK item: the word is ambiguous ("aloo bhaji": fritter or sabzi?), so the
+ * backend logged nothing for it. The options are chips; a chip with a registry
+ * row logs that row (/log/confirm), and "Something else" — every option with no
+ * row — logs the word as an estimate (/log/text with skip_questions).
+ */
+function QuestionRow({
+  item,
+  question,
+  meal,
+  onLogged,
+}: {
+  item: TextLogItem;
+  question: TextLogQuestion;
+  meal: MealType;
+  /** The row now in the diary, so the card can re-total the meal. */
+  onLogged: (row: MealTotalRow) => void;
+}) {
+  const [busy, setBusy]       = useState<string | null>(null);
+  const [done, setDone]       = useState<string | null>(null);
+  const [error, setError]     = useState<string | null>(null);
+  // A chosen row whose amount the server held as implausible: ask once more.
+  const [held, setHeld]       = useState<{ id: string; label: string; prompt: string } | null>(null);
+
+  const { choices, other: hasOther } = questionChips(question);
+
+  async function pick(id: string, label: string, confirmed = false) {
+    if (busy) return;
+    setBusy(label);
+    setError(null);
+    try {
+      const res = await confirmLogItem({ canonicalFoodId: id, qty: item.qty, unit: item.unit, meal, confirmed });
+      setHeld(null);
+      setDone(res.item ? `${cap(label)} · ${res.item.display_kcal}` : cap(label));
+      onLogged({ kcal: res.item?.kcal ?? null, provenance: res.item?.provenance ?? null, band: res.item?.band ?? null });
+    } catch (e) {
+      if (e instanceof NeedsConfirmationError) setHeld({ id, label, prompt: e.clarification });
+      else setError(messageForLogError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function other() {
+    if (busy) return;
+    setBusy('other');
+    setError(null);
+    try {
+      const res = await logTextFood(`${item.qty} ${item.unit} ${question.term}`, meal, { skipQuestions: true });
+      const first = res.items[0];
+      if (res.logged || (res.food_log_ids?.length ?? 0) > 0) {
+        setDone(first ? `${first.display_kcal} · ${first.badge}` : 'Logged');
+        onLogged(first ?? { kcal: null });
+      } else {
+        setError(first?.clarification ?? 'Could not estimate that — try typing it with an amount.');
+      }
+    } catch (e) {
+      setError(messageForLogError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (done) {
+    return (
+      <View style={s.row}>
+        <View style={s.rowTop}>
+          <View style={s.rowLeft}>
+            <Text style={s.name} numberOfLines={1}>{item.name}</Text>
+            <Text style={s.qty}>{done}</Text>
+          </View>
+          <Text style={s.heldDone}>Logged</Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[s.row, s.heldRow]}>
+      <View style={s.rowTop}>
+        <View style={s.rowLeft}>
+          <Text style={s.name} numberOfLines={1}>{item.name}</Text>
+          <Text style={s.qty}>{item.qty} {item.unit}</Text>
+        </View>
+        <Text style={s.heldTag}>not logged yet</Text>
+      </View>
+
+      <Text style={s.heldPrompt}>{held ? held.prompt : question.question}</Text>
+
+      {held ? (
+        <View style={s.heldActions}>
+          <Pressable style={s.heldBtn} onPress={() => pick(held.id, held.label, true)} disabled={busy !== null}>
+            {busy ? <ActivityIndicator color="#fff" size="small" />
+                  : <Text style={s.heldBtnText} numberOfLines={1}>Yes, log it</Text>}
+          </Pressable>
+          <Pressable style={s.heldBtnGhost} onPress={() => setHeld(null)} disabled={busy !== null}>
+            <Text style={s.heldBtnGhostText} numberOfLines={1}>Back</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={s.askRow}>
+          {choices.map((o) => (
+            <SelectChip
+              key={o.label}
+              selected={busy === o.label}
+              onPress={() => pick(o.canonicalFoodId, o.label)}
+              disabled={busy !== null}
+              style={s.mealChip}
+              radius={Radius.pill}
+              accessibilityLabel={`${item.name}: ${o.label}`}
+            >
+              <Text style={[s.mealText, busy === o.label && s.mealTextOn]}>{cap(o.label)}</Text>
+            </SelectChip>
+          ))}
+          {hasOther ? (
+            <SelectChip
+              selected={busy === 'other'}
+              onPress={other}
+              disabled={busy !== null}
+              style={s.mealChip}
+              radius={Radius.pill}
+              accessibilityLabel={`${item.name}: something else (estimate)`}
+            >
+              <Text style={[s.mealText, busy === 'other' && s.mealTextOn]}>Something else</Text>
+            </SelectChip>
+          ) : null}
+        </View>
+      )}
+
+      {error ? <Text style={s.error}>{error}</Text> : null}
+    </View>
+  );
+}
+
 /** An AI-derived number the user may want to flag: the estimate tiers, or a
  *  verified food shown as a range (band low). Verified point values have
  *  nothing to report through this path — the number is the source's. */
@@ -160,6 +298,7 @@ function isEstimate(item: TextLogItem): boolean {
 
 function ResultRow({ item, onReport }: { item: TextLogItem; onReport?: () => void }) {
   const pill = pillFor(item.provenance);
+  const [sheet, setSheet] = useState(false);
   return (
     <View style={s.row}>
       <View style={s.rowTop}>
@@ -172,9 +311,16 @@ function ResultRow({ item, onReport }: { item: TextLogItem; onReport?: () => voi
       </View>
 
       <View style={s.metaRow}>
-        <View style={[s.pill, { backgroundColor: pill.bg }, pill.border ? { borderWidth: 1, borderColor: pill.border } : null]}>
+        {/* The badge opens where the number came from: source, credit, portion. */}
+        <Pressable
+          onPress={() => setSheet(true)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.badge} — where this number comes from`}
+          style={[s.pill, { backgroundColor: pill.bg }, pill.border ? { borderWidth: 1, borderColor: pill.border } : null]}
+        >
           <Text style={[s.pillText, { color: pill.fg }]}>{item.badge}</Text>
-        </View>
+        </Pressable>
         {item.needs_clarification ? (
           // Static state marker — this item needs clarification. Not tappable.
           <View style={s.verify}>
@@ -191,6 +337,7 @@ function ResultRow({ item, onReport }: { item: TextLogItem; onReport?: () => voi
           <Text style={s.reportText}>Report this estimate</Text>
         </Pressable>
       ) : null}
+      <SourceSheet item={sheet ? item : null} onClose={() => setSheet(false)} />
     </View>
   );
 }
@@ -241,6 +388,15 @@ export function TextLogCard({
   // it must not lock the card. Gate the "logged" behaviour on this, never on
   // `result` alone (that wedged the form: button stuck on "Logged", no way to retry).
   const logged = !!result && result.items.length > 0;
+  // Rows logged by ask-word chips since this result came back, by item index.
+  // The server's total never saw them, so once any exists the card re-totals.
+  const [answered, setAnswered] = useState<Record<number, MealTotalRow>>({});
+  const anyAnswered = Object.keys(answered).length > 0;
+  // Re-total on the card once a chip logged a row the server never saw, or while
+  // every row is still an unanswered question ("Pick an option above").
+  const total = result && (anyAnswered || (result.items.length > 0 && result.items.every((it) => it.question)))
+    ? mealTotal(result.items.map((it, i) => answered[i] ?? it))
+    : null;
 
   // Is there anything to clear? Drives the reset button's enabled state. Held
   // items live inside `result`, so a non-null result counts (zero-item, held, or
@@ -311,6 +467,7 @@ export function TextLogCard({
     try {
       const res = await logTextFood(t, meal);
       setResult(res);
+      setAnswered({});
     } catch (e) {
       if (e instanceof PaywallError) onPaywall(e);
       // Every other failure names its class: refusal (the server's own words),
@@ -330,6 +487,7 @@ export function TextLogCard({
   function handleDone() {
     setText('');
     setResult(null);
+    setAnswered({});
     setError(null);
     setMeal(mealTypeForNow());
     onLogged?.();
@@ -344,6 +502,7 @@ export function TextLogCard({
     if (loading) return;
     setText('');
     setResult(null);
+    setAnswered({});
     setError(null);
     // Focus after the clear commits. rAF, not an animation — reduced-motion-safe.
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -455,7 +614,17 @@ export function TextLogCard({
             <Text style={s.emptyNote}>No foods recognised — try rephrasing.</Text>
           ) : (
             result.items.map((item, i) =>
-              item.requires_confirmation ? (
+              item.question ? (
+                <QuestionRow
+                  key={`${item.name}-${i}`}
+                  item={item}
+                  question={item.question}
+                  meal={meal}
+                  // Not onLogged: that leaves the screen, and other words may still be asked.
+                  // The diary signal already fired inside confirmLogItem / logTextFood.
+                  onLogged={(row) => setAnswered((a) => ({ ...a, [i]: row }))}
+                />
+              ) : item.requires_confirmation ? (
                 <HeldRow
                   key={`${item.name}-${i}`}
                   item={item}
@@ -477,12 +646,12 @@ export function TextLogCard({
           <View style={s.totalRow}>
             <Text style={s.totalLabel}>{cap(result.meal)} total</Text>
             {/* total.display is pre-formatted — render verbatim. */}
-            <Text style={s.totalValue}>{result.total.display}</Text>
+            <Text style={s.totalValue}>{total ? total.display : result.total.display}</Text>
           </View>
 
-          {result.total.unverified_items > 0 ? (
+          {(total ? total.notCounted : result.total.unverified_items) > 0 ? (
             <Text style={s.unverified}>
-              {result.total.unverified_items} item(s) couldn&apos;t be verified
+              {total ? total.notCounted : result.total.unverified_items} item(s) couldn&apos;t be verified
             </Text>
           ) : null}
 
@@ -490,8 +659,8 @@ export function TextLogCard({
             Every number shows how sure we are — verified, calculated, or estimated.
           </Text>
 
-          {onLogged && result.items.some(
-            (it) => it.kcal != null || it.requires_confirmation) ? (
+          {onLogged && (anyAnswered || result.items.some(
+            (it) => it.kcal != null || it.requires_confirmation)) ? (
             <View style={s.doneRow}>
               <AnimatedPressable style={[s.done, s.doneFlex]} onPress={handleDone}>
                 <Text style={s.doneText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Done — back to home</Text>
@@ -586,6 +755,7 @@ const s = StyleSheet.create({
     fontFamily: Fonts?.body ?? 'system', fontSize: 13, lineHeight: 18,
     color: C.ink, marginTop: 6,
   },
+  askRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   heldActions: { flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' },
   heldEditRow: { flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' },
   heldInput: {

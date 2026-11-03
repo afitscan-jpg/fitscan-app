@@ -74,6 +74,7 @@ import {
   type LogSource,
 } from '@/lib/db';
 import { authFetch, PaywallError } from '@/lib/api';
+import { localISODate } from '@/lib/plan-log-date';
 import { getEntitlement, trialDaysLeft, type Entitlement } from '@/lib/entitlement';
 import { getAuthState } from '@/lib/auth';
 import { celebrate, logSuccess } from '@/lib/feedback';
@@ -1570,7 +1571,9 @@ export default function HomeScreen() {
       const res = await authFetch('/insights/weekly', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(force ? { force: true } : {}),
+        // The phone's date: the server runs on UTC, so early on a Monday (IST) it
+        // would otherwise still read last week.
+        body: JSON.stringify({ ...(force ? { force: true } : {}), today: localISODate() }),
       });
       if (!res.ok) throw new Error(`Status ${res.status}`);
       const json: { insight: WeekInsight } = await res.json();

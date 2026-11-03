@@ -28,10 +28,12 @@ import {
   type SkipReason,
 } from '@/lib/partial-log';
 import { PaywallSheet } from '@/components/paywall-sheet';
+import { dayLabel, localISODate, localTomorrowISO, locksPlan, logDateFor } from '@/lib/plan-log-date';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type ItemUnit = 'piece' | 'g' | 'ml';
+// The server sends any of piece, katori, cup, glass, bowl, plate, tbsp, tsp, g, ml, serving.
+type ItemUnit = string;
 
 interface PlanItem {
   name: string;
@@ -44,6 +46,7 @@ interface PlanItem {
   // food is genuinely unknown — the copy stays temporary, never "not in database".
   unavailable?: boolean;
   badge?: string | null;
+  provenance?: string | null;
   kcal: number | null;
   protein_g: number | null;
   carbs_g: number | null;
@@ -55,12 +58,21 @@ function isLoggable(it: PlanItem): it is PlanItem & { kcal: number } {
   return it.resolved !== false && it.kcal != null;
 }
 
-/** A meal's log outcome plus the rows that failed, so a retry re-sends only those. */
-type MealLogResult = PartialLogResult & { failedItems: (PlanItem & { kcal: number })[] };
+/** A meal's log outcome plus the rows that failed, so a retry re-sends only those.
+ *  `date` is the diary day it went to; a retry writes to the same day. */
+type MealLogResult = PartialLogResult & { failedItems: (PlanItem & { kcal: number })[]; date: string };
+
+/** A meal with rows in the diary ON THE PLAN'S DATE is locked: refresh keeps it,
+ *  swap is off. Eaten today from tomorrow's plan, it leaves tomorrow free to change. */
+function isLocked(result: MealLogResult | null | undefined, planDate: string): boolean {
+  return result != null && result.logged.length > 0 && locksPlan(result.date, planDate);
+}
 
 interface PlanMeal {
   meal_type: MealType;
   title: string;
+  /** The meal's main dish — what the planner's variety rules count. */
+  dish?: string;
   items: PlanItem[];
 }
 
@@ -78,6 +90,7 @@ interface Plan {
   adjusted: boolean;
   disclaimer?: string | null;
   target_basis?: 'adaptive' | 'static' | 'static_anchored' | 'unknown' | null;
+  variety?: { locked_meals?: MealType[] } | null;
 }
 
 // Small caption explaining where the calorie target came from.
@@ -171,13 +184,29 @@ function MealCard({
   meal,
   result,
   onLog,
+  onSwap,
+  swapping,
+  swapDisabled,
+  swapError,
+  planDate,
 }: {
   meal: PlanMeal;
   /** Null until this meal has been logged once; then what actually happened. */
   result: MealLogResult | null;
-  onLog: () => Promise<void>;
+  /** Writes the meal to the diary on `date` (YYYY-MM-DD). */
+  onLog: (date: string) => Promise<void>;
+  onSwap: () => void;
+  swapping: boolean;
+  /** Another request is running, or this meal is already in the diary (locked). */
+  swapDisabled: boolean;
+  swapError: boolean;
+  planDate: string;
 }) {
   const [logging, setLogging] = useState(false);
+  // Showing the "Log for today / for tomorrow" pair (only for a future plan).
+  const [choosing, setChoosing] = useState(false);
+  const today = localISODate();
+  const locked = isLocked(result, planDate);
 
   const total = meal.items.length;
   const loggable = meal.items.filter(isLoggable).length;
@@ -187,11 +216,11 @@ function MealCard({
   const canRetry = result != null && hasRetryableFailure(result);
   const done = result != null && !canRetry;
 
-  async function handleLog() {
-    if (done || logging || loggable === 0) return;
+  async function logTo(date: string) {
+    setChoosing(false);
     setLogging(true);
     try {
-      await onLog();
+      await onLog(date);
     } catch {
       // meal stays unlogged; button resets
     } finally {
@@ -199,10 +228,47 @@ function MealCard({
     }
   }
 
+  function handleLog() {
+    if (done || logging || loggable === 0) return;
+    // A retry goes back to the day the first attempt went to.
+    if (result) {
+      logTo(result.date);
+      return;
+    }
+    const decision = logDateFor(planDate, today);
+    if (decision.kind === 'direct') logTo(decision.date);
+    else setChoosing(true);
+  }
+
   return (
     <View style={mc.card}>
-      <Text style={mc.eyebrow}>{MEAL_LABELS[meal.meal_type] ?? meal.meal_type}</Text>
+      <View style={mc.headRow}>
+        <Text style={mc.eyebrow}>{MEAL_LABELS[meal.meal_type] ?? meal.meal_type}</Text>
+        {/* A logged meal is locked: it is in the diary, so it stays in the plan. */}
+        {locked ? null : (
+          <Pressable
+            onPress={onSwap}
+            disabled={swapDisabled || swapping}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={`Swap ${MEAL_LABELS[meal.meal_type] ?? meal.meal_type} for a different dish`}
+            style={[mc.swapBtn, (swapDisabled || swapping) && { opacity: 0.35 }]}
+          >
+            {swapping ? (
+              <ActivityIndicator color={C.inkSoft} size="small" />
+            ) : (
+              <>
+                <Icon name="refresh" color={C.inkSoft} size={13} strokeWidth={2} />
+                <Text style={mc.swapText}>Swap</Text>
+              </>
+            )}
+          </Pressable>
+        )}
+      </View>
       <Text style={mc.title}>{meal.title}</Text>
+      {swapError ? (
+        <Text style={mc.swapError}>Couldn’t swap this one just now. Try again in a moment.</Text>
+      ) : null}
 
       <View style={mc.itemList}>
         {meal.items.map((item, i) => {
@@ -242,6 +308,29 @@ function MealCard({
         })}
       </View>
 
+      {choosing ? (
+        // One tap: today is first and filled (most likely they are eating it now).
+        <View style={mc.choiceRow}>
+          <AnimatedPressable
+            style={[mc.logBtn, mc.choiceBtn]}
+            onPress={() => logTo(today)}
+            accessibilityRole="button"
+            accessibilityLabel="Log this meal for today"
+          >
+            <Text style={mc.logBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Log for today</Text>
+          </AnimatedPressable>
+          <AnimatedPressable
+            style={[mc.logBtn, mc.choiceBtn, mc.choiceBtnAlt]}
+            onPress={() => logTo(planDate)}
+            accessibilityRole="button"
+            accessibilityLabel={`Log this meal for ${dayLabel(planDate, today)}`}
+          >
+            <Text style={[mc.logBtnText, mc.choiceTextAlt]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+              For {dayLabel(planDate, today)}
+            </Text>
+          </AnimatedPressable>
+        </View>
+      ) : (
       <AnimatedPressable
         style={[mc.logBtn, done && mc.logBtnDone, loggable === 0 && mc.logBtnIdle]}
         onPress={handleLog}
@@ -259,9 +348,9 @@ function MealCard({
           <View style={mc.logBtnDoneRow}>
             <Icon name="check" color={C.greenInk} size={15} strokeWidth={2.4} />
             <Text style={[mc.logBtnText, mc.logBtnTextDone]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
-              {result && result.skipped.length > 0
+              {(result && result.skipped.length > 0
                 ? `Logged ${result.logged.length} of ${total}`
-                : 'Logged'}
+                : 'Logged') + (result && result.date !== planDate ? ` for ${dayLabel(result.date, today)}` : '')}
             </Text>
           </View>
         ) : (
@@ -274,6 +363,7 @@ function MealCard({
           </Text>
         )}
       </AnimatedPressable>
+      )}
 
       {/* What actually happened. A skipped item is our gap or our failure — never
           framed as something the user got wrong. */}
@@ -284,6 +374,14 @@ function MealCard({
 
 const mc = StyleSheet.create({
   card: { backgroundColor: C.card, borderRadius: Radius.xl, padding: 16, gap: 10, ...Shadow.md },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  choiceRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
+  choiceBtn: { flex: 1, marginTop: 0 },
+  choiceBtnAlt: { backgroundColor: C.greenSoft },
+  choiceTextAlt: { color: C.greenInk },
+  swapBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 22, minWidth: 44, justifyContent: 'flex-end' },
+  swapText: { fontFamily: Fonts?.bodyMed ?? 'system', fontSize: 12, fontWeight: '500', color: C.inkSoft },
+  swapError: { fontFamily: Fonts?.body ?? 'system', fontSize: 12, color: C.inkSoft, marginTop: -4 },
   eyebrow: {
     fontFamily: Fonts?.bodySemi ?? 'system',
     fontSize: 10,
@@ -371,14 +469,20 @@ export default function PlanScreen() {
   const [plan, setPlan]               = useState<Plan | null>(null);
   const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState(false);
-  const [loggedMeals, setLoggedMeals] = useState<Map<number, MealLogResult>>(new Map());
+  // Keyed by meal type, not index: a refresh can drop or reorder meals, and a
+  // locked meal must keep its log record wherever it lands.
+  const [loggedMeals, setLoggedMeals] = useState<Map<MealType, MealLogResult>>(new Map());
+  const [swapping, setSwapping] = useState<MealType | null>(null);
+  const [swapError, setSwapError] = useState<MealType | null>(null);
+  // The date the plan on screen is for (from the server; tomorrow until it answers).
+  const [planDate, setPlanDate] = useState<string>(() => localTomorrowISO());
   const [dietOverride, setDietOverride] = useState<DietValue | null>(null);
   const [paywall, setPaywall] = useState<PaywallError | null>(null);
 
   const fetchPlan = useCallback(async (
     force = false,
     override: DietValue | null = null,
-    opts: { silent?: boolean } = {},
+    opts: { silent?: boolean; locked?: MealType[] } = {},
   ) => {
     // Silent = a background refresh while cached content is on screen: don't
     // flip into the loading/error states, just swap the result in on success.
@@ -394,6 +498,10 @@ export default function PlanScreen() {
         body: JSON.stringify({
           ...(force ? { force: true } : {}),
           ...(override ? { diet_override: override } : {}),
+          // The phone's tomorrow, not the server's: they differ for Indian users
+          // between midnight and 05:30 (the server runs on UTC).
+          plan_date: localTomorrowISO(),
+          ...(opts.locked && opts.locked.length > 0 ? { locked_meals: opts.locked } : {}),
         }),
       });
       if (!res.ok) throw new Error(`Status ${res.status}`);
@@ -401,6 +509,12 @@ export default function PlanScreen() {
       const valid = validatePlan(json?.plan);
       if (!valid) throw new Error('Malformed plan response');
       setPlan(valid);
+      if (typeof json.plan_date === 'string') setPlanDate(json.plan_date);
+      if (opts.locked) {
+        // Keep a meal's "Logged" state only if the server really kept that meal.
+        const kept = new Set(valid.variety?.locked_meals ?? []);
+        setLoggedMeals((prev) => new Map([...prev].filter(([t]) => kept.has(t))));
+      }
       AsyncStorage.setItem(planCacheKey(), JSON.stringify(valid)).catch(() => {});
     } catch (e) {
       if (e instanceof PaywallError) {
@@ -445,11 +559,13 @@ export default function PlanScreen() {
     if (loading) return;
     const next = dietOverride === value ? null : value;
     setDietOverride(next);
-    setLoggedMeals(new Map());
-    fetchPlan(true, next);
+    // Meals already in the diary for the plan's day stay, whatever the new diet.
+    const locked = lockedMealTypes();
+    setLoggedMeals((prev) => new Map([...prev].filter(([t]) => locked.includes(t))));
+    fetchPlan(true, next, { locked });
   }
 
-  async function handleLogMeal(mealIndex: number): Promise<void> {
+  async function handleLogMeal(mealIndex: number, date: string): Promise<void> {
     const meal = plan?.meals[mealIndex];
     if (!meal) return;
     // Only log resolved items — "idea" items have no verified numbers, so we
@@ -458,9 +574,11 @@ export default function PlanScreen() {
     const ideas = meal.items.filter((it) => !isLoggable(it));
     // On a retry, re-send ONLY the rows that failed last time. Re-sending the whole
     // meal would duplicate every row that already landed.
-    const prior = loggedMeals.get(mealIndex);
+    const prior = loggedMeals.get(meal.meal_type);
     const resolved = prior ? prior.failedItems : meal.items.filter(isLoggable);
     if (resolved.length === 0) return;   // nothing writable — button is disabled anyway
+    // A retry writes to the day the first attempt went to.
+    const logDate = prior ? prior.date : date;
 
     // allSettled, not all: a single failed insert must not discard the rows that
     // did land, or the retry duplicates them.
@@ -477,6 +595,10 @@ export default function PlanScreen() {
           meal_type: meal.meal_type,
           quantity:  item.amount,
           unit:      item.unit,
+          log_date:  logDate,
+          // Keep where the number came from (verified / composed / estimate), so the
+          // diary row shows the same badge the plan did.
+          provenance: item.provenance ?? null,
         }),
       (item) => item.name,
     );
@@ -492,8 +614,57 @@ export default function PlanScreen() {
         })),
       ],
       failedItems: written.failedItems,
+      date: logDate,
     };
-    setLoggedMeals((prev) => new Map(prev).set(mealIndex, result));
+    setLoggedMeals((prev) => new Map(prev).set(meal.meal_type, result));
+  }
+
+  function lockedMealTypes(): MealType[] {
+    return [...loggedMeals.entries()].filter(([, r]) => isLocked(r, planDate)).map(([t]) => t);
+  }
+
+  // Refresh = a new plan every time. Meals already in the diary are locked: the
+  // server keeps them as they are and plans the rest around them.
+  function refreshPlan() {
+    const locked = lockedMealTypes();
+    setSwapError(null);
+    setLoggedMeals((prev) => new Map([...prev].filter(([t, r]) => locked.includes(t) && isLocked(r, planDate))));
+    fetchPlan(true, dietOverride, { locked });
+  }
+
+  async function swapMeal(mealType: MealType) {
+    if (swapping || loading) return;
+    setSwapping(mealType);
+    setSwapError(null);
+    try {
+      const res = await authFetch('/insights/plan/swap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          meal_type: mealType,
+          plan_date: planDate,
+          locked_meals: lockedMealTypes(),
+          ...(dietOverride ? { diet_override: dietOverride } : {}),
+        }),
+      });
+      if (!res.ok) throw new Error(`Status ${res.status}`);
+      const json = (await res.json()) as { plan?: unknown };
+      const valid = validatePlan(json?.plan);
+      if (!valid) throw new Error('Malformed plan response');
+      setPlan(valid);
+      // The swapped meal is a new dish: any earlier (failed) log attempt no longer applies.
+      setLoggedMeals((prev) => {
+        const next = new Map(prev);
+        next.delete(mealType);
+        return next;
+      });
+      AsyncStorage.setItem(planCacheKey(), JSON.stringify(valid)).catch(() => {});
+    } catch (e) {
+      if (e instanceof PaywallError) setPaywall(e);
+      else setSwapError(mealType);
+    } finally {
+      setSwapping(null);
+    }
   }
 
   return (
@@ -510,12 +681,12 @@ export default function PlanScreen() {
             <Text style={s.subtitle}>{tomorrowLabel()}</Text>
           </View>
           <Pressable
-            onPress={() => { setLoggedMeals(new Map()); fetchPlan(true, dietOverride); }}
+            onPress={refreshPlan}
             hitSlop={12}
             accessibilityRole="button"
             accessibilityLabel="Generate a new plan"
-            style={[s.refreshBtn, loading && { opacity: 0.3 }]}
-            disabled={loading}
+            style={[s.refreshBtn, (loading || swapping != null) && { opacity: 0.3 }]}
+            disabled={loading || swapping != null}
           >
             <Icon name="refresh" color={C.inkFaint} size={19} strokeWidth={2} />
           </Pressable>
@@ -601,10 +772,15 @@ export default function PlanScreen() {
 
               {plan.meals.map((meal, i) => (
                 <MealCard
-                  key={i}
+                  key={`${meal.meal_type}-${i}`}
                   meal={meal}
-                  result={loggedMeals.get(i) ?? null}
-                  onLog={() => handleLogMeal(i)}
+                  result={loggedMeals.get(meal.meal_type) ?? null}
+                  onLog={(date) => handleLogMeal(i, date)}
+                  planDate={planDate}
+                  onSwap={() => swapMeal(meal.meal_type)}
+                  swapping={swapping === meal.meal_type}
+                  swapDisabled={loading || (swapping != null && swapping !== meal.meal_type)}
+                  swapError={swapError === meal.meal_type}
                 />
               ))}
 

@@ -36,6 +36,8 @@ export interface Profile {
 
 export interface FoodEntry {
   name: string;
+  /** Diary day (YYYY-MM-DD, local). Defaults to today. */
+  log_date?: string;
   meal_type?: MealType;
   source?: LogSource;
   product_id?: string | null;
@@ -119,7 +121,7 @@ export async function logFood(entry: FoodEntry): Promise<void> {
   const user_id = await currentUserId();
   const { error } = await supabase.from('food_logs').insert({
     user_id,
-    log_date: localDate(),
+    log_date: entry.log_date ?? localDate(),
     meal_type: entry.meal_type ?? 'snack',
     source: entry.source ?? 'manual',
     product_id: entry.product_id ?? null,

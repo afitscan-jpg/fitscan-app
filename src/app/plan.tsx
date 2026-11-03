@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -29,6 +29,7 @@ import {
 } from '@/lib/partial-log';
 import { PaywallSheet } from '@/components/paywall-sheet';
 import { dayLabel, localISODate, localTomorrowISO, locksPlan, logDateFor } from '@/lib/plan-log-date';
+import { loggedMealsKey, mergeLogged, parseLogged, serializeLogged, staleLoggedKeys } from '@/lib/plan-locks';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -61,6 +62,8 @@ function isLoggable(it: PlanItem): it is PlanItem & { kcal: number } {
 /** A meal's log outcome plus the rows that failed, so a retry re-sends only those.
  *  `date` is the diary day it went to; a retry writes to the same day. */
 type MealLogResult = PartialLogResult & { failedItems: (PlanItem & { kcal: number })[]; date: string };
+
+const MEAL_TYPES: readonly MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
 /** A meal with rows in the diary ON THE PLAN'S DATE is locked: refresh keeps it,
  *  swap is off. Eaten today from tomorrow's plan, it leaves tomorrow free to change. */
@@ -528,6 +531,32 @@ export default function PlanScreen() {
       if (!silent) setLoading(false);
     }
   }, []);
+
+  // Logged meals are stored per plan date, so leaving and reopening Plan (or a
+  // restart) keeps them locked (audit v2 D-2). Persist only after this date's
+  // record has been read back — an empty first render must not overwrite it.
+  const restoredFor = useRef<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    restoredFor.current = null;
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(loggedMealsKey(planDate));
+        const stored = parseLogged<MealType, MealLogResult>(raw, MEAL_TYPES);
+        if (alive && stored.size > 0) setLoggedMeals((prev) => mergeLogged(stored, prev));
+        const stale = staleLoggedKeys(await AsyncStorage.getAllKeys(), localISODate());
+        if (stale.length > 0) AsyncStorage.multiRemove(stale).catch(() => {});
+      } catch {
+        // unreadable storage: this visit starts without restored locks
+      }
+      if (alive) restoredFor.current = planDate;
+    })();
+    return () => { alive = false; };
+  }, [planDate]);
+  useEffect(() => {
+    if (restoredFor.current !== planDate) return;
+    AsyncStorage.setItem(loggedMealsKey(planDate), serializeLogged(loggedMeals)).catch(() => {});
+  }, [loggedMeals, planDate]);
 
   // On mount: paint the cached plan immediately (if any), then refresh from the
   // network in the background. Only show the full loading state with no cache.

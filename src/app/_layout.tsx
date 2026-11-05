@@ -24,7 +24,7 @@ import { SplashSting } from '@/components/splash-sting';
 import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
 import { C, Fonts, Radius } from '@/constants/theme';
 import { getProfile, readProfileCache } from '@/lib/db';
-import { launchState } from '@/lib/launch-state';
+import { launchState, type LaunchState } from '@/lib/launch-state';
 import { initFeedback } from '@/lib/feedback';
 import { onRemindersAppActive, REMINDER_DATA_KEY, reminderTapHref } from '@/lib/reminders';
 import { noteAppOpened } from '@/lib/review-prompt';
@@ -69,19 +69,25 @@ export default function RootLayout() {
   // Launch: the server's profile decides. If it can't be read (offline, captive
   // portal), the profile last read on this device decides; with none, a retry
   // screen — never onboarding, which would overwrite a real profile (F-08).
-  const init = useCallback(async () => {
+  // Resolves the launch state; callers apply it (in a .then, so state is never
+  // set synchronously inside the effect — react-hooks/set-state-in-effect).
+  const resolveLaunch = useCallback(async (): Promise<LaunchState> => {
     let sessionUserId: string | null = null;
     try {
       sessionUserId = await ensureSession();
       const profile = await getProfile();
-      setAppState(launchState({ fetched: true, profile, cached: null, sessionUserId }));
+      return launchState({ fetched: true, profile, cached: null, sessionUserId });
     } catch (e) {
       console.warn('[init] error', e);
       const cached = await readProfileCache();
-      setAppState(launchState({ fetched: false, cached, sessionUserId }));
+      return launchState({ fetched: false, cached, sessionUserId });
     }
   }, []);
-  useEffect(() => { void init(); }, [init]);
+  useEffect(() => {
+    let alive = true;
+    void resolveLaunch().then((next) => { if (alive) setAppState(next); });
+    return () => { alive = false; };
+  }, [resolveLaunch]);
 
   // Preload the tick sound + load the "Sounds & haptics" preference + set the
   // audio mode (respect the silent switch). Fire-and-forget; never blocks.
@@ -142,7 +148,7 @@ export default function RootLayout() {
           style={styles.offlineBtn}
           accessibilityRole="button"
           accessibilityLabel="Try again"
-          onPress={() => { setAppState('loading'); void init(); }}
+          onPress={() => { setAppState('loading'); void resolveLaunch().then(setAppState); }}
         >
           <Text style={styles.offlineBtnText}>Try again</Text>
         </Pressable>

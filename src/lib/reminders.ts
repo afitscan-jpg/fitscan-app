@@ -34,6 +34,7 @@ import {
   DEFAULT_SETTINGS,
   KINDS,
   MEAL_KINDS,
+  clampEveryMin,
   clampToDaytime,
   localDateKey,
   minutesOf,
@@ -48,8 +49,11 @@ import {
 } from './reminders-core';
 import { goalMet, waterSettingsFrom } from './water';
 
-export type { MealKind, ReminderKind, ReminderSettings, WaterEvery, WaterReminder } from './reminders-core';
-export { COPY, DEFAULT_SETTINGS, LABEL, MEAL_KINDS, WATER_EVERY, clampToDaytime, formatTime12, waterTimes } from './reminders-core';
+export type { MealKind, ReminderKind, ReminderSettings, WaterReminder } from './reminders-core';
+export {
+  COPY, DEFAULT_SETTINGS, LABEL, MEAL_KINDS, WATER_EVERY_DEFAULT, WATER_EVERY_MAX, WATER_EVERY_MIN, WATER_EVERY_PRESETS_MIN,
+  WATER_EVERY_STEP, clampEveryMin, clampToDaytime, formatInterval, formatTime12, waterTimes,
+} from './reminders-core';
 
 // Show reminders as banners while the app is foregrounded; never a badge or sound.
 Notifications.setNotificationHandler({
@@ -383,6 +387,7 @@ export async function updateReminderSettings(patch: ReminderPatch): Promise<Remi
     next[k] = { ...cur[k], ...patch[k] };
     next[k].time = clampToDaytime(next[k].time);
   }
+  next.water.everyMin = clampEveryMin(next.water.everyMin);
   next.water.start = clampToDaytime(next.water.start);
   next.water.end = clampToDaytime(next.water.end);
   if (minutesOf(next.water.end) < minutesOf(next.water.start)) next.water.end = next.water.start;

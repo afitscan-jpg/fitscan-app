@@ -5,8 +5,10 @@
 // (storage, permission, scheduling) is lib/reminders.ts.
 //
 // v3 (2026-10-28): four meal reminders (breakfast / lunch / snack / dinner, each
-// on/off + a time) and a water reminder (every 1/2/3 h between a start and an
+// on/off + a time) and a water reminder (every N minutes between a start and an
 // end time). v2's Midday/Evening carry over as lunch/dinner; v1 still migrates.
+// 2026-11-05: the water interval is stored in minutes (everyMin, 15–360 in
+// 15-min steps); the old everyHours (1/2/3) migrates on read.
 
 export type MealKind = 'breakfast' | 'lunch' | 'snack' | 'dinner';
 export type ReminderKind = MealKind | 'water';
@@ -16,11 +18,10 @@ export interface ReminderSlot {
   time: string; // "HH:MM" 24h, local
 }
 
-export type WaterEvery = 1 | 2 | 3;
-
 export interface WaterReminder {
   enabled: boolean;
-  everyHours: WaterEvery;
+  /** Minutes between nudges: 15–360, a multiple of 15. */
+  everyMin: number;
   start: string; // "HH:MM"
   end: string;   // "HH:MM", inclusive: a nudge may land exactly at `end`
 }
@@ -35,14 +36,37 @@ export interface ReminderSettings {
 
 export const MEAL_KINDS: MealKind[] = ['breakfast', 'lunch', 'snack', 'dinner'];
 export const KINDS: ReminderKind[] = [...MEAL_KINDS, 'water'];
-export const WATER_EVERY: WaterEvery[] = [1, 2, 3];
+/** The interval chips; anything else is "Custom". */
+export const WATER_EVERY_PRESETS_MIN = [30, 60, 90, 120, 180] as const;
+/** Custom interval bounds. The 15-min floor: Android batches inexact alarms more
+ *  tightly than that anyway, and a nudge every few minutes is nagging. */
+export const WATER_EVERY_MIN = 15;
+export const WATER_EVERY_MAX = 360;
+export const WATER_EVERY_STEP = 15;
+export const WATER_EVERY_DEFAULT = 120;
+
+/** Any value → a valid interval: snapped to 15 min, clamped to 15 min – 6 h. */
+export function clampEveryMin(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (v === null || v === undefined || !Number.isFinite(n)) return WATER_EVERY_DEFAULT;
+  const snapped = Math.round(n / WATER_EVERY_STEP) * WATER_EVERY_STEP;
+  return Math.min(WATER_EVERY_MAX, Math.max(WATER_EVERY_MIN, snapped));
+}
+
+/** "30 min", "1 h", "1.5 h", "2 h", "1 h 15 min", "6 h". */
+export function formatInterval(min: number): string {
+  if (min < 60) return `${min} min`;
+  if (min % 60 === 0) return `${min / 60} h`;
+  if (min % 30 === 0) return `${min / 60} h`;          // 90 → "1.5 h", 150 → "2.5 h"
+  return `${Math.floor(min / 60)} h ${min % 60} min`;
+}
 
 export const DEFAULT_SETTINGS: ReminderSettings = {
   breakfast: { enabled: false, time: '08:30' },
   lunch: { enabled: false, time: '13:00' },
   snack: { enabled: false, time: '17:00' },
   dinner: { enabled: false, time: '20:30' },
-  water: { enabled: false, everyHours: 2, start: '09:00', end: '21:00' },
+  water: { enabled: false, everyMin: 120, start: '09:00', end: '21:00' },
 };
 
 // Anti-guilt by construction: an invitation, never a report of absence. No
@@ -67,9 +91,10 @@ export const DAYTIME_MAX = '22:00';
  *  skip a single day, so each occurrence is its own notification and the set is
  *  rebuilt on every app open / log / water / settings change. */
 export const HORIZON_DAYS = 14;
-/** Android keeps at most 500 alarms per app; water every hour for 14 days plus
- *  four meals is ~240. Past this cap the furthest occurrences are dropped (the
- *  next rebuild — every app open — schedules them). */
+/** Android keeps at most 500 alarms per app. Water every 30 min from 06:00 to
+ *  22:00 is 33 a day (462 over 14 days) before meals, so past this cap the
+ *  furthest occurrences are dropped; the next rebuild (every app open)
+ *  schedules them. */
 export const MAX_SCHEDULED = 400;
 
 // ── Time helpers ───────────────────────────────────────────────────────────────
@@ -113,11 +138,12 @@ export function localDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** The water nudge times in one day: start, start+N h, … up to and including end. */
+/** The water nudge times in one day: start, start+N min, … up to and including
+ *  end (the last slot is the latest one not after "Until"). */
 export function waterTimes(w: WaterReminder): string[] {
   const start = minutesOf(w.start);
   const end = minutesOf(w.end);
-  const step = (WATER_EVERY.includes(w.everyHours) ? w.everyHours : 2) * 60;
+  const step = clampEveryMin(w.everyMin);
   const out: string[] = [];
   for (let t = start; t <= end; t += step) out.push(toHM(Math.floor(t / 60), t % 60));
   return out;
@@ -143,11 +169,14 @@ function water(v: unknown): WaterReminder {
   let start = isHM(o.start) ? clampToDaytime(o.start) : d.start;
   let end = isHM(o.end) ? clampToDaytime(o.end) : d.end;
   if (minutesOf(end) < minutesOf(start)) [start, end] = [end, start];
-  const every = Number(o.everyHours);
+  // everyMin (2026-11-05) wins; the older everyHours (1/2/3) migrates to
+  // minutes; anything else falls back to the default 2 h.
+  let everyMin = d.everyMin;
+  if (o.everyMin !== undefined && o.everyMin !== null) everyMin = clampEveryMin(o.everyMin);
+  else if ([1, 2, 3].includes(Number(o.everyHours))) everyMin = Number(o.everyHours) * 60;
   return {
     enabled: typeof o.enabled === 'boolean' ? o.enabled : d.enabled,
-    everyHours: (WATER_EVERY as number[]).includes(every) ? (every as WaterEvery) : d.everyHours,
-    start, end,
+    everyMin, start, end,
   };
 }
 

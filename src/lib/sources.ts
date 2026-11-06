@@ -33,6 +33,7 @@ export const BADGE_MEANINGS: { badge: string; meaning: string }[] = [
   { badge: 'From label · Open Food Facts', meaning: 'Copied from the product’s nutrition label, as recorded by Open Food Facts.' },
   { badge: 'From your label photo', meaning: 'Read from your photo of the pack’s nutrition table and checked by you. Only you see it.' },
   { badge: 'Calculated', meaning: 'Worked out from measured ingredients and a standard recipe.' },
+  { badge: 'Closest USDA match', meaning: 'USDA has no entry for this exact food, so the numbers are its nearest one (often a US recipe of the dish). Shown as approximate.' },
   { badge: 'Your entry / Your recipe', meaning: 'Numbers you entered, or worked out from your own recipe.' },
   { badge: 'Estimated / Rough estimate', meaning: 'Our best estimate — shown as a range, never presented as measured.' },
 ];

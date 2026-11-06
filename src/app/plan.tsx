@@ -48,6 +48,10 @@ interface PlanItem {
   unavailable?: boolean;
   badge?: string | null;
   provenance?: string | null;
+  /** Priced by the server's estimator (no verified row): shown as a range. */
+  estimated?: boolean;
+  /** The estimate's own line, e.g. "210–310 kcal · estimate". */
+  display_kcal?: string | null;
   kcal: number | null;
   protein_g: number | null;
   carbs_g: number | null;
@@ -84,6 +88,11 @@ interface PlanTotals {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  /** Server's honest total line: a range when estimates are in it, and
+   *  "+ N ideas not counted" for anything still without a number. */
+  display?: string;
+  estimated_items?: number;
+  ideas_not_counted?: number;
 }
 
 interface Plan {
@@ -295,6 +304,23 @@ function MealCard({
                   <Text style={mc.ideaLabel}>
                     {item.unavailable ? 'Couldn’t check — not counted' : 'Idea to try — not counted'}
                   </Text>
+                </Text>
+              </View>
+            );
+          }
+          if (item.estimated) {
+            return (
+              <View key={i} style={mc.itemRow}>
+                <View style={mc.itemNameCol}>
+                  <Text style={mc.itemName} numberOfLines={2}>{item.name}</Text>
+                  <View style={mc.ideaBadge}>
+                    <Text style={mc.ideaBadgeText} numberOfLines={1}>{item.badge ?? 'Estimate'}</Text>
+                  </View>
+                </View>
+                <Text style={mc.itemMeta}>
+                  {formatAmount(item.amount, item.unit)}
+                  {'\n'}
+                  <Text style={mc.itemKcal}>{item.display_kcal ?? `≈${item.kcal} kcal · estimate`}</Text>
                 </Text>
               </View>
             );
@@ -793,7 +819,9 @@ export default function PlanScreen() {
               {/* Totals strip — liveRow from add.tsx */}
               <View style={s.liveRow}>
                 <View style={s.liveStat}>
-                  <Text style={s.liveVal}>{plan.totals.kcal}</Text>
+                  <Text style={s.liveVal}>
+                    {plan.totals.estimated_items ? '≈' : ''}{plan.totals.kcal}
+                  </Text>
                   <Text style={s.liveKey}>kcal</Text>
                 </View>
                 <View style={s.liveStat}>
@@ -809,6 +837,11 @@ export default function PlanScreen() {
                   <Text style={s.liveKey}>fat</Text>
                 </View>
               </View>
+
+              {/* Estimates make the total a range; an idea without a number is named. */}
+              {plan.totals.display && (plan.totals.estimated_items || plan.totals.ideas_not_counted) ? (
+                <Text style={s.targetCaption}>{plan.totals.display}</Text>
+              ) : null}
 
               {plan.target_basis && TARGET_BASIS_CAPTION[plan.target_basis] ? (
                 <Text style={s.targetCaption}>{TARGET_BASIS_CAPTION[plan.target_basis]}</Text>

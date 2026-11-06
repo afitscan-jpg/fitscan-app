@@ -19,10 +19,11 @@ below is checked against the app at app `main` `ded0ecf` and the deployed backen
 | Terms URL (optional field) | https://calibreta.fit/terms |
 | Account deletion URL (Data safety form) | https://calibreta.fit/delete-account |
 
-**Domain:** calibreta.fit is registered but not yet pointed anywhere. Before submission,
-point it (or at least `/privacy`, `/terms`, `/delete-account`) at the Render pages —
-a redirect to `https://fitscan-backend.onrender.com/<path>` is enough. Play fetches the
-privacy URL during review; an unresolved domain fails the listing.
+**Domain:** live since 2026-11-06. calibreta.fit is a Render custom domain on
+fitscan-backend (Namecheap DNS: A `@` → 216.24.57.1, CNAME `www` →
+fitscan-backend.onrender.com; www and http 301 to https://calibreta.fit). Certificate from
+Google Trust Services, renewed by Render. `/`, `/privacy`, `/terms` and
+`/delete-account` return 200 (GET and HEAD). Play fetches the privacy URL during review.
 
 ## Short description (≤ 80)
 

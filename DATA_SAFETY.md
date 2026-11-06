@@ -17,7 +17,7 @@ the "collected" disclosure, which this does.
 |---|---|
 | Does your app collect or share any of the required user data types? | **Yes** |
 | Is all of the user data collected by your app encrypted in transit? | **Yes** (HTTPS to Render and Supabase; Supabase client uses TLS) |
-| Do you provide a way for users to request that their data is deleted? | **Yes** — in app: Settings → Delete account (calls `DELETE /me`, removes every row); web: https://calibreta.fit/delete-account once the domain points at the Render page (today: https://fitscan-backend.onrender.com/delete-account) |
+| Do you provide a way for users to request that their data is deleted? | **Yes** — in app: Settings → Delete account (calls `DELETE /me`, removes every row); web: https://calibreta.fit/delete-account |
 | Have you committed to follow the Play Families policy? | No (not for children) |
 | Has your app been independently validated against a global security standard (MASA)? | No |
 
@@ -97,7 +97,7 @@ For every type marked C above:
 ## Section 4 — Deletion and retention (for the policy text and the account-deletion URL field)
 
 - In app: Settings → Delete account → `DELETE /me` removes profile, food/weight/water/exercise logs, favourites, saved meals, custom foods, recipes, plans, summaries, usage counts; the auth user is deleted; the app reports which of 200 deleted / 502 not deleted / 503 unconfirmed / 500 data left behind actually happened.
-- Web: https://fitscan-backend.onrender.com/delete-account describes the in-app path and an email fallback (afitscan@gmail.com).
+- Web: https://calibreta.fit/delete-account describes the in-app path and an email fallback (afitscan@gmail.com).
 - Retention: until deletion. Server logs expire on Render's schedule. OpenAI: up to 30 days abuse-monitoring retention, no training on API data (their stated policy).
 - Anonymous users who uninstall without deleting: the id is lost with the install; the rows cannot be attributed to them afterwards. The policy says so.
 

@@ -18,7 +18,7 @@ import {
 
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { Icon } from '@/components/Icon';
-import { KeyboardSheet } from '@/components/keyboard-sheet';
+import { KeyboardSheet, useRevealFocusedField } from '@/components/keyboard-sheet';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import { type MealType } from '@/lib/db';
 import { sumKcal, type LoggedFood } from '@/lib/quick-log';
@@ -51,6 +51,8 @@ export function PickFoodsSheet({ visible, title, subtitle, foods, primaryLabel, 
   const [busy, setBusy] = useState<'primary' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<TextInput>(null);
+  // The meal-name field sits under the list (last row): keep it above the keyboard.
+  const reveal = useRevealFocusedField();
   // Save-as-meal (no primary action): naming comes first, so the field sits at
   // the top and takes focus once the sheet has finished opening. Repeat
   // yesterday keeps it below the list as the optional second action.
@@ -100,6 +102,7 @@ export function PickFoodsSheet({ visible, title, subtitle, foods, primaryLabel, 
       <Text style={s.nameLabel}>{nameOnTop ? 'Meal name' : 'Save these as a meal'}</Text>
       <TextInput
         ref={nameRef}
+        onFocus={() => reveal.onFieldFocus(nameRef)}
         style={s.nameInput}
         placeholder="e.g. Usual breakfast"
         placeholderTextColor={C.inkFaint}
@@ -118,100 +121,98 @@ export function PickFoodsSheet({ visible, title, subtitle, foods, primaryLabel, 
       onShown={() => { if (nameOnTop) nameRef.current?.focus(); }}
     >
       {({ maxHeight, onFooterLayout, contentPaddingBottom }) => (
-      <Pressable style={s.overlay} onPress={() => { if (!busy) onClose(); }}>
-        <Pressable style={[s.sheet, { height: Math.min(sheetH, maxHeight) }]} onPress={() => undefined}>
-          <View onLayout={(e) => setTopH(e.nativeEvent.layout.height)}>
-            <View style={s.handle} />
-            <View style={s.headerRow}>
-              <Text style={s.title}>{title}</Text>
-              <Pressable onPress={() => { if (!busy) onClose(); }} hitSlop={12} style={s.closeBtn}>
-                <Text style={s.closeTxt}>×</Text>
-              </Pressable>
-            </View>
-            {subtitle ? <Text style={s.subtitle}>{subtitle}</Text> : null}
-            {nameOnTop ? nameField : null}
+      <View style={[s.sheet, { height: Math.min(sheetH, maxHeight) }]}>
+        <View onLayout={(e) => setTopH(e.nativeEvent.layout.height)}>
+          <View style={s.handle} />
+          <View style={s.headerRow}>
+            <Text style={s.title}>{title}</Text>
+            <Pressable onPress={() => { if (!busy) onClose(); }} hitSlop={12} style={s.closeBtn}>
+              <Text style={s.closeTxt}>×</Text>
+            </Pressable>
           </View>
+          {subtitle ? <Text style={s.subtitle}>{subtitle}</Text> : null}
+          {nameOnTop ? nameField : null}
+        </View>
 
-          <View style={s.scrollWrap}>
-            <ScrollView
-              style={s.scroll}
-              // Pads by the pinned footer (KeyboardSheet: height + inset + gap, c512b68).
-              contentContainerStyle={{ paddingBottom: contentPaddingBottom }}
-              onContentSizeChange={(_w, h) => setContentH(h)}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator
-            >
-              {rows.map(({ f, showMeal }) => {
-                const on = !excluded.has(f.key);
-                return (
-                  <View key={f.key}>
-                    {showMeal ? (
-                      <Text style={s.mealLabel}>{f.meal_type!.charAt(0).toUpperCase() + f.meal_type!.slice(1)}</Text>
-                    ) : null}
-                    <Pressable
-                      style={[s.row, !on && s.rowOff]}
-                      onPress={() => toggle(f.key)}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: on }}
-                      accessibilityLabel={f.name}
-                    >
-                      <View style={[s.check, on && s.checkOn]}>
-                        {on ? <Icon name="check" color="#fff" size={13} strokeWidth={2.8} /> : null}
-                      </View>
-                      <View style={s.rowBody}>
-                        <Text style={s.rowName} numberOfLines={1}>{f.name}</Text>
-                        <Text style={s.rowMeta} numberOfLines={1}>
-                          {f.quantity != null && f.unit ? `${f.quantity} ${f.unit} · ` : ''}
-                          {f.provenance === 'ai_estimate' || f.provenance === 'analog_estimate' ? '≈' : ''}{Math.round(f.kcal)} kcal
-                        </Text>
-                      </View>
-                    </Pressable>
-                  </View>
-                );
-              })}
-              {!nameOnTop ? nameField : null}
-            </ScrollView>
+        <View style={s.scrollWrap}>
+          <ScrollView
+            {...reveal.scrollProps}
+            style={s.scroll}
+            // Pads by the pinned footer (KeyboardSheet: height + inset + gap, c512b68).
+            contentContainerStyle={{ paddingBottom: contentPaddingBottom }}
+            onContentSizeChange={(_w, h) => setContentH(h)}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator
+          >
+            {rows.map(({ f, showMeal }) => {
+              const on = !excluded.has(f.key);
+              return (
+                <View key={f.key}>
+                  {showMeal ? (
+                    <Text style={s.mealLabel}>{f.meal_type!.charAt(0).toUpperCase() + f.meal_type!.slice(1)}</Text>
+                  ) : null}
+                  <Pressable
+                    style={[s.row, !on && s.rowOff]}
+                    onPress={() => toggle(f.key)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: on }}
+                    accessibilityLabel={f.name}
+                  >
+                    <View style={[s.check, on && s.checkOn]}>
+                      {on ? <Icon name="check" color="#fff" size={13} strokeWidth={2.8} /> : null}
+                    </View>
+                    <View style={s.rowBody}>
+                      <Text style={s.rowName} numberOfLines={1}>{f.name}</Text>
+                      <Text style={s.rowMeta} numberOfLines={1}>
+                        {f.quantity != null && f.unit ? `${f.quantity} ${f.unit} · ` : ''}
+                        {f.provenance === 'ai_estimate' || f.provenance === 'analog_estimate' ? '≈' : ''}{Math.round(f.kcal)} kcal
+                      </Text>
+                    </View>
+                  </Pressable>
+                </View>
+              );
+            })}
+            {!nameOnTop ? nameField : null}
+          </ScrollView>
 
-            <View style={s.footer} onLayout={onFooterLayout}>
-              {error ? <Text style={s.error}>{error}</Text> : null}
-              <Text style={s.total}>
-                {selected.length} item{selected.length === 1 ? '' : 's'} · {total} kcal
-              </Text>
-              {onPrimary && primaryLabel ? (
-                <AnimatedPressable
-                  style={[s.primary, (busy != null || selected.length === 0) && s.dim]}
-                  onPress={() => run('primary')}
-                  disabled={busy != null || selected.length === 0}
-                >
-                  {busy === 'primary' ? <ActivityIndicator color="#fff" /> : (
-                    <Text style={s.primaryTxt}>{primaryLabel(selected)}</Text>
-                  )}
-                </AnimatedPressable>
-              ) : null}
-              {onSaveMeal ? (
-                <AnimatedPressable
-                  style={[onPrimary ? s.secondary : s.primary, (busy != null || selected.length === 0 || !mealName.trim()) && s.dim]}
-                  onPress={() => run('save')}
-                  disabled={busy != null || selected.length === 0 || !mealName.trim()}
-                >
-                  {busy === 'save' ? <ActivityIndicator color={onPrimary ? C.green : '#fff'} /> : (
-                    <Text style={onPrimary ? s.secondaryTxt : s.primaryTxt}>
-                      {mealName.trim() ? 'Save as meal' : 'Name the meal to save it'}
-                    </Text>
-                  )}
-                </AnimatedPressable>
-              ) : null}
-            </View>
+          <View style={s.footer} onLayout={(e) => { onFooterLayout(e); reveal.onFooterLayout(e); }}>
+            {error ? <Text style={s.error}>{error}</Text> : null}
+            <Text style={s.total}>
+              {selected.length} item{selected.length === 1 ? '' : 's'} · {total} kcal
+            </Text>
+            {onPrimary && primaryLabel ? (
+              <AnimatedPressable
+                style={[s.primary, (busy != null || selected.length === 0) && s.dim]}
+                onPress={() => run('primary')}
+                disabled={busy != null || selected.length === 0}
+              >
+                {busy === 'primary' ? <ActivityIndicator color="#fff" /> : (
+                  <Text style={s.primaryTxt}>{primaryLabel(selected)}</Text>
+                )}
+              </AnimatedPressable>
+            ) : null}
+            {onSaveMeal ? (
+              <AnimatedPressable
+                style={[onPrimary ? s.secondary : s.primary, (busy != null || selected.length === 0 || !mealName.trim()) && s.dim]}
+                onPress={() => run('save')}
+                disabled={busy != null || selected.length === 0 || !mealName.trim()}
+              >
+                {busy === 'save' ? <ActivityIndicator color={onPrimary ? C.green : '#fff'} /> : (
+                  <Text style={onPrimary ? s.secondaryTxt : s.primaryTxt}>
+                    {mealName.trim() ? 'Save as meal' : 'Name the meal to save it'}
+                  </Text>
+                )}
+              </AnimatedPressable>
+            ) : null}
           </View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
       )}
     </KeyboardSheet>
   );
 }
 
 const s = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: C.card, borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl,
     paddingHorizontal: 16, paddingTop: 16,

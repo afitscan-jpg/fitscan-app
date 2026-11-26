@@ -32,11 +32,9 @@ export function ReportEstimateSheet({ target, onClose }: { target: ReportTarget 
   return (
     <KeyboardSheet visible={target !== null} onClose={onClose}>
       {({ maxHeight }) => (
-        <Pressable style={s.overlay} onPress={onClose}>
-          <Pressable style={[s.sheet, { maxHeight }]} onPress={() => undefined}>
-            {target ? <ReportForm target={target} onClose={onClose} /> : null}
-          </Pressable>
-        </Pressable>
+        <View style={[s.sheet, { maxHeight }]}>
+          {target ? <ReportForm target={target} onClose={onClose} /> : null}
+        </View>
       )}
     </KeyboardSheet>
   );
@@ -119,7 +117,6 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
 }
 
 const s = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: C.card, borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl,
     paddingHorizontal: 22, paddingTop: 12, paddingBottom: 28, ...Shadow.md,

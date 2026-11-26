@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -39,7 +39,7 @@ import { pickSheetHeight } from '@/lib/sheet-snap';
 import { LogAgain } from '@/components/log-again';
 import { afterLogSuccess } from '@/lib/success-moments';
 import { logSuccess, tap } from '@/lib/feedback';
-import { KeyboardSheet } from '@/components/keyboard-sheet';
+import { KeyboardSheet, useRevealFocusedField } from '@/components/keyboard-sheet';
 import { ReportEstimateSheet, type ReportTarget } from '@/components/report-estimate-sheet';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -168,6 +168,8 @@ export default function AddFoodScreen() {
   const [aiSheet,     setAiSheet]     = useState<AiSheet | null>(null);
   // "Report this estimate" on a photo-sheet row (Play AI-content policy).
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  // Keeps a row's focused grams/kcal field above the keyboard and "Log all".
+  const aiReveal = useRevealFocusedField();
   // Photo sheet sizing — see sheet-snap.ts for why the sheet gets a DEFINITE
   // height. Two measurements here: the chrome above the list and the list's
   // content. The pinned footer (which overlays the list) is measured by
@@ -846,159 +848,159 @@ export default function AddFoodScreen() {
       {/* AI confirm sheet — its rows hold editable numbers, so it lifts with the keyboard */}
       <KeyboardSheet visible={aiSheet !== null} onClose={() => { if (!aiLogging) closeAiSheet(); }}>
         {({ maxHeight, onFooterLayout, footerHeight, contentPaddingBottom }) => (
-        <Pressable style={s.overlay} onPress={() => { if (!aiLogging) closeAiSheet(); }}>
-          <Pressable style={[s.aiSheetOuter, { height: Math.min(aiSheetH, maxHeight) }]} onPress={() => undefined}>
-            <View onLayout={(e) => setAiTopH(e.nativeEvent.layout.height)}>
-            <View style={s.sheetHandle} />
+        <View style={[s.aiSheetOuter, { height: Math.min(aiSheetH, maxHeight) }]}>
+          <View onLayout={(e) => setAiTopH(e.nativeEvent.layout.height)}>
+          <View style={s.sheetHandle} />
 
-            <View style={s.sheetRow}>
-              <Text style={s.sheetName}>Ready to log</Text>
-              <Pressable
-                onPress={() => { if (!aiLogging) closeAiSheet(); }}
-                hitSlop={12}
-                style={s.closeBtn}
-              >
-                <Text style={s.closeBtnText}>×</Text>
-              </Pressable>
-            </View>
-            <Text style={s.aiSubtitle}>
-              {(aiSheet?.items.length ?? 0) > 0
-                ? `${aiSheet!.items.length} food${aiSheet!.items.length === 1 ? '' : 's'} found — edit anything before logging.`
-                : 'Check what I found — edit anything before logging.'}
-            </Text>
-            </View>
-
-            <View style={s.aiScrollWrap}>
-            <ScrollView
-              style={s.aiSheetScroll}
-              // The footer is pinned OVER the bottom of this list, so the list
-              // pads by it (KeyboardSheet: footer height + inset + gap, c512b68):
-              // scrolled to the end, the TOTAL sits fully above "Log all".
-              contentContainerStyle={[s.aiScrollContent, { paddingBottom: contentPaddingBottom }]}
-              onContentSizeChange={(_w, h) => setAiContentH(h)}
-              showsVerticalScrollIndicator
-              keyboardShouldPersistTaps="handled"
+          <View style={s.sheetRow}>
+            <Text style={s.sheetName}>Ready to log</Text>
+            <Pressable
+              onPress={() => { if (!aiLogging) closeAiSheet(); }}
+              hitSlop={12}
+              style={s.closeBtn}
             >
-              {aiSheet?.clarify != null ? (
-                <Text style={s.aiClarify}>{aiSheet.clarify}</Text>
-              ) : null}
+              <Text style={s.closeBtnText}>×</Text>
+            </Pressable>
+          </View>
+          <Text style={s.aiSubtitle}>
+            {(aiSheet?.items.length ?? 0) > 0
+              ? `${aiSheet!.items.length} food${aiSheet!.items.length === 1 ? '' : 's'} found — edit anything before logging.`
+              : 'Check what I found — edit anything before logging.'}
+          </Text>
+          </View>
 
-              {(aiSheet?.items.length ?? 0) > 0 ? (
-                <Text style={s.editHint}>
-                  Tap any number to change it — amounts and calories are editable.
-                </Text>
-              ) : null}
+          <View style={s.aiScrollWrap}>
+          <ScrollView
+            {...aiReveal.scrollProps}
+            style={s.aiSheetScroll}
+            // The footer is pinned OVER the bottom of this list, so the list
+            // pads by it (KeyboardSheet: footer height + inset + gap, c512b68):
+            // scrolled to the end, the TOTAL sits fully above "Log all".
+            contentContainerStyle={[s.aiScrollContent, { paddingBottom: contentPaddingBottom }]}
+            onContentSizeChange={(_w, h) => setAiContentH(h)}
+            showsVerticalScrollIndicator
+            keyboardShouldPersistTaps="handled"
+          >
+            {aiSheet?.clarify != null ? (
+              <Text style={s.aiClarify}>{aiSheet.clarify}</Text>
+            ) : null}
 
-              {/* A4: the photo sheet had NO meal control at all — it hardcoded
-                  mealTypeForNow(), so a photo of last night's dinner taken at 9am
-                  filed as breakfast with no way to correct it. Quick-add and the
-                  text card both have chips; this is the third path. */}
-              {(aiSheet?.items.length ?? 0) > 0 ? (
-                <View style={s.sheetMealRow}>
-                  {(['breakfast', 'lunch', 'snack', 'dinner'] as MealType[]).map((m) => {
-                    const on = aiMeal === m;
-                    return (
-                      <Pressable
-                        key={m}
-                        style={[s.sheetMealChip, on && s.sheetMealChipOn]}
-                        onPress={() => setAiMeal(m)}
-                        disabled={aiLogging}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        accessibilityLabel={`Log as ${m}`}
-                      >
-                        <Text style={[s.sheetMealText, on && s.sheetMealTextOn]}>
-                          {m.charAt(0).toUpperCase() + m.slice(1)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ) : null}
+            {(aiSheet?.items.length ?? 0) > 0 ? (
+              <Text style={s.editHint}>
+                Tap any number to change it — amounts and calories are editable.
+              </Text>
+            ) : null}
 
-              {aiSheet?.items.map((item) => (
-                <AiConfirmItem
-                  key={item.id}
-                  item={item}
-                  status={aiItemStatus[item.id]}
-                  onAmount={updateAiAmount}
-                  onKcal={updateAiKcal}
-                  onRemove={removeAiItem}
-                  onReport={(it) => setReportTarget({ surface: 'photo', logId: null, itemName: it.name, itemKcal: Math.round(computeAiNutr(it).kcal), provenance: 'ai_estimate' })}
-                />
-              ))}
+            {/* A4: the photo sheet had NO meal control at all — it hardcoded
+                mealTypeForNow(), so a photo of last night's dinner taken at 9am
+                filed as breakfast with no way to correct it. Quick-add and the
+                text card both have chips; this is the third path. */}
+            {(aiSheet?.items.length ?? 0) > 0 ? (
+              <View style={s.sheetMealRow}>
+                {(['breakfast', 'lunch', 'snack', 'dinner'] as MealType[]).map((m) => {
+                  const on = aiMeal === m;
+                  return (
+                    <Pressable
+                      key={m}
+                      style={[s.sheetMealChip, on && s.sheetMealChipOn]}
+                      onPress={() => setAiMeal(m)}
+                      disabled={aiLogging}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={`Log as ${m}`}
+                    >
+                      <Text style={[s.sheetMealText, on && s.sheetMealTextOn]}>
+                        {m.charAt(0).toUpperCase() + m.slice(1)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
 
-              {aiSheet?.items.length === 0 ? (
-                <Text style={s.aiClarify}>No items left — close and try again.</Text>
-              ) : null}
-
-              {aiTotal != null && (aiSheet?.items.length ?? 0) > 0 ? (
-                <>
-                  <Text style={s.aiTotalEyebrow}>Total</Text>
-                  <View style={s.liveRow}>
-                    <View style={s.liveStat}>
-                      <Text style={s.liveVal}>{aiTotal.kcal}</Text>
-                      <Text style={s.liveKey}>kcal</Text>
-                    </View>
-                    <View style={s.liveStat}>
-                      <Text style={s.liveVal}>{aiTotal.protein_g.toFixed(1)}</Text>
-                      <Text style={s.liveKey}>protein</Text>
-                    </View>
-                    <View style={s.liveStat}>
-                      <Text style={s.liveVal}>{aiTotal.carbs_g.toFixed(1)}</Text>
-                      <Text style={s.liveKey}>carbs</Text>
-                    </View>
-                    <View style={s.liveStat}>
-                      <Text style={s.liveVal}>{aiTotal.fat_g.toFixed(1)}</Text>
-                      <Text style={s.liveKey}>fat</Text>
-                    </View>
-                  </View>
-                </>
-              ) : null}
-            </ScrollView>
-            {aiNeededH > aiSheetH ? (
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(255,255,255,0)', C.card]}
-                style={[s.aiScrollFade, { bottom: footerHeight }]}
+            {aiSheet?.items.map((item) => (
+              <AiConfirmItem
+                key={item.id}
+                item={item}
+                status={aiItemStatus[item.id]}
+                onAmount={updateAiAmount}
+                onKcal={updateAiKcal}
+                onRemove={removeAiItem}
+                onReport={(it) => setReportTarget({ surface: 'photo', logId: null, itemName: it.name, itemKcal: Math.round(computeAiNutr(it).kcal), provenance: 'ai_estimate' })}
+                onFieldFocus={aiReveal.onFieldFocus}
               />
+            ))}
+
+            {aiSheet?.items.length === 0 ? (
+              <Text style={s.aiClarify}>No items left — close and try again.</Text>
             ) : null}
 
-            {/* Pinned footer: absolute over the list's bottom edge, opaque, measured. */}
-            <View style={s.aiFooter} onLayout={onFooterLayout}>
-            <AnimatedPressable
-              style={[
-                s.aiLogBtn,
-                ((aiLogging && !aiSuccess) || (aiSheet?.items.length ?? 0) === 0) && s.logBtnLoading,
-              ]}
-              onPress={handleLogAll}
-              disabled={aiLogging || (aiSheet?.items.length ?? 0) === 0}
-            >
-              {aiSuccess ? (
-                <View style={s.aiLoggedRow}>
-                  <Icon name="check" color="#fff" size={16} strokeWidth={2.6} />
-                  <Text style={s.logBtnText}>Logged</Text>
+            {aiTotal != null && (aiSheet?.items.length ?? 0) > 0 ? (
+              <>
+                <Text style={s.aiTotalEyebrow}>Total</Text>
+                <View style={s.liveRow}>
+                  <View style={s.liveStat}>
+                    <Text style={s.liveVal}>{aiTotal.kcal}</Text>
+                    <Text style={s.liveKey}>kcal</Text>
+                  </View>
+                  <View style={s.liveStat}>
+                    <Text style={s.liveVal}>{aiTotal.protein_g.toFixed(1)}</Text>
+                    <Text style={s.liveKey}>protein</Text>
+                  </View>
+                  <View style={s.liveStat}>
+                    <Text style={s.liveVal}>{aiTotal.carbs_g.toFixed(1)}</Text>
+                    <Text style={s.liveKey}>carbs</Text>
+                  </View>
+                  <View style={s.liveStat}>
+                    <Text style={s.liveVal}>{aiTotal.fat_g.toFixed(1)}</Text>
+                    <Text style={s.liveKey}>fat</Text>
+                  </View>
                 </View>
-              ) : aiLogging ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={s.logBtnText}>
-                  {aiRetryIds && aiRetryIds.length > 0
-                    ? `Retry ${aiRetryIds.length} item${aiRetryIds.length === 1 ? '' : 's'}`
-                    : 'Log all'}
-                </Text>
-              )}
-            </AnimatedPressable>
-
-            {/* Partial write — say exactly what landed and what didn't. A failed row
-                is our save problem, never something the user did wrong. */}
-            {aiPartialSummary ? (
-              <Text style={s.aiPartialNote}>{aiPartialSummary}</Text>
+              </>
             ) : null}
-            </View>
-            </View>
-          </Pressable>
-        </Pressable>
+          </ScrollView>
+          {aiNeededH > aiSheetH ? (
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(255,255,255,0)', C.card]}
+              style={[s.aiScrollFade, { bottom: footerHeight }]}
+            />
+          ) : null}
+
+          {/* Pinned footer: absolute over the list's bottom edge, opaque, measured. */}
+          <View style={s.aiFooter} onLayout={(e) => { onFooterLayout(e); aiReveal.onFooterLayout(e); }}>
+          <AnimatedPressable
+            style={[
+              s.aiLogBtn,
+              ((aiLogging && !aiSuccess) || (aiSheet?.items.length ?? 0) === 0) && s.logBtnLoading,
+            ]}
+            onPress={handleLogAll}
+            disabled={aiLogging || (aiSheet?.items.length ?? 0) === 0}
+          >
+            {aiSuccess ? (
+              <View style={s.aiLoggedRow}>
+                <Icon name="check" color="#fff" size={16} strokeWidth={2.6} />
+                <Text style={s.logBtnText}>Logged</Text>
+              </View>
+            ) : aiLogging ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={s.logBtnText}>
+                {aiRetryIds && aiRetryIds.length > 0
+                  ? `Retry ${aiRetryIds.length} item${aiRetryIds.length === 1 ? '' : 's'}`
+                  : 'Log all'}
+              </Text>
+            )}
+          </AnimatedPressable>
+
+          {/* Partial write — say exactly what landed and what didn't. A failed row
+              is our save problem, never something the user did wrong. */}
+          {aiPartialSummary ? (
+            <Text style={s.aiPartialNote}>{aiPartialSummary}</Text>
+          ) : null}
+          </View>
+          </View>
+        </View>
         )}
       </KeyboardSheet>
 
@@ -1038,6 +1040,7 @@ function AiConfirmItem({
   onKcal,
   onRemove,
   onReport,
+  onFieldFocus,
 }: {
   item: AiItem;
   /** A3: what happened to THIS row on the last "Log all". Undefined = not tried
@@ -1049,7 +1052,11 @@ function AiConfirmItem({
   onRemove: (id: string) => void;
   /** Flag this estimate (every photo row is an AI estimate). */
   onReport: (item: AiItem) => void;
+  /** A grams/kcal field took focus: the sheet scrolls it above the keyboard. */
+  onFieldFocus: (ref: RefObject<TextInput | null>) => void;
 }) {
+  const amtRef  = useRef<TextInput>(null);
+  const kcalRef = useRef<TextInput>(null);
   const nutr          = computeAiNutr(item);
   const displayedKcal = Math.round(nutr.kcal);
 
@@ -1129,6 +1136,8 @@ function AiConfirmItem({
           </Pressable>
 
           <TextInput
+            ref={amtRef}
+            onFocus={() => onFieldFocus(amtRef)}
             style={s.numInput}
             value={amtDraft}
             onChangeText={(t) => setAmtDraft(isPiece ? t.replace(/[^0-9.]/g, '') : t.replace(/[^0-9]/g, ''))}
@@ -1155,6 +1164,8 @@ function AiConfirmItem({
         {/* kcal:  [ 389 ]  kcal */}
         <View style={s.aiKcalGroup}>
           <TextInput
+            ref={kcalRef}
+            onFocus={() => onFieldFocus(kcalRef)}
             style={s.numInput}
             value={kcalDraft}
             onChangeText={(t) => setKcalDraft(t.replace(/[^0-9]/g, ''))}

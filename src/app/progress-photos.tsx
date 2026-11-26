@@ -434,44 +434,42 @@ function DetailsSheet({
 }) {
   const isToday = new Date(date).toDateString() === new Date().toDateString();
   return (
-    <Pressable style={sh.overlay} onPress={onCancel}>
-      <Pressable style={sh.sheet} onPress={() => undefined}>
-        <View style={sh.handle} />
-        <View style={sh.headerRow}>
-          <Text style={sh.title}>New progress photo</Text>
-          <Pressable onPress={onCancel} hitSlop={12} style={sh.closeBtn}>
-            <Text style={sh.closeTxt}>×</Text>
-          </Pressable>
-        </View>
-
-        <Image source={{ uri }} style={sh.preview} contentFit="cover" transition={150} />
-
-        <Text style={sh.dateLine}>
-          {isToday ? 'Dated today' : 'From this photo'} · {longDate(date)}
-        </Text>
-
-        <Text style={sh.fieldLabel}>Current weight (optional)</Text>
-        <View style={sh.weightRow}>
-          <TextInput
-            style={sh.weightInput}
-            value={weight}
-            onChangeText={(t) => onWeight(t.replace(/[^0-9.]/g, ''))}
-            keyboardType="decimal-pad"
-            placeholder="e.g. 72.5"
-            placeholderTextColor={C.inkFaint}
-            returnKeyType="done"
-            maxLength={6}
-            selectTextOnFocus
-          />
-          <Text style={sh.unit}>kg</Text>
-        </View>
-
-        <Pressable style={[sh.saveBtn, saving && sh.saveDim]} onPress={onSave} disabled={saving}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={sh.saveTxt}>Save photo</Text>}
+    <View style={sh.sheet}>
+      <View style={sh.handle} />
+      <View style={sh.headerRow}>
+        <Text style={sh.title}>New progress photo</Text>
+        <Pressable onPress={onCancel} hitSlop={12} style={sh.closeBtn}>
+          <Text style={sh.closeTxt}>×</Text>
         </Pressable>
-        <Text style={sh.privacy}>Saved only on this device — never uploaded.</Text>
+      </View>
+
+      <Image source={{ uri }} style={sh.preview} contentFit="cover" transition={150} />
+
+      <Text style={sh.dateLine}>
+        {isToday ? 'Dated today' : 'From this photo'} · {longDate(date)}
+      </Text>
+
+      <Text style={sh.fieldLabel}>Current weight (optional)</Text>
+      <View style={sh.weightRow}>
+        <TextInput
+          style={sh.weightInput}
+          value={weight}
+          onChangeText={(t) => onWeight(t.replace(/[^0-9.]/g, ''))}
+          keyboardType="decimal-pad"
+          placeholder="e.g. 72.5"
+          placeholderTextColor={C.inkFaint}
+          returnKeyType="done"
+          maxLength={6}
+          selectTextOnFocus
+        />
+        <Text style={sh.unit}>kg</Text>
+      </View>
+
+      <Pressable style={[sh.saveBtn, saving && sh.saveDim]} onPress={onSave} disabled={saving}>
+        {saving ? <ActivityIndicator color="#fff" /> : <Text style={sh.saveTxt}>Save photo</Text>}
       </Pressable>
-    </Pressable>
+      <Text style={sh.privacy}>Saved only on this device — never uploaded.</Text>
+    </View>
   );
 }
 
@@ -588,7 +586,6 @@ const v = StyleSheet.create({
 });
 
 const sh = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: C.card, borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl,
     paddingHorizontal: 22, paddingTop: 12, paddingBottom: 32,

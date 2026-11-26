@@ -22,7 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AmbientBackground } from '@/components/ambient-background';
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { Icon } from '@/components/Icon';
-import { KeyboardSheet } from '@/components/keyboard-sheet';
+import { KeyboardSheet, useRevealFocusedField } from '@/components/keyboard-sheet';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import { tap, logSuccess } from '@/lib/feedback';
 import { pickSheetHeight } from '@/lib/sheet-snap';
@@ -383,27 +383,26 @@ function Sheet({ visible, title, subtitle, children, footer, onClose }: {
   const [contentH, setContentH] = useState(0);   // includes the footer padding from KeyboardSheet
   const needed = contentH > 0 ? 16 + topH + 12 + contentH : 0;
   const sheetH = pickSheetHeight(needed, winH, 6);
+  // Any focused field in the form is kept above the keyboard and the footer.
+  const reveal = useRevealFocusedField();
   return (
     <KeyboardSheet visible={visible} onClose={onClose}>
       {({ maxHeight, onFooterLayout, contentPaddingBottom }) => (
-      <View style={f.overlay}>
-        <Pressable style={f.overlayTap} onPress={onClose} />
-        <View style={[f.sheet, { height: Math.min(sheetH, maxHeight) }]}>
-          <View onLayout={(e) => setTopH(e.nativeEvent.layout.height)}>
-            <View style={f.handle} />
-            <View style={f.headerRow}>
-              <Text style={f.title}>{title}</Text>
-              <Pressable onPress={onClose} hitSlop={12} style={f.closeBtn}><Text style={f.closeTxt}>×</Text></Pressable>
-            </View>
-            <Text style={f.subtitle}>{subtitle}</Text>
+      <View style={[f.sheet, { height: Math.min(sheetH, maxHeight) }]}>
+        <View onLayout={(e) => setTopH(e.nativeEvent.layout.height)}>
+          <View style={f.handle} />
+          <View style={f.headerRow}>
+            <Text style={f.title}>{title}</Text>
+            <Pressable onPress={onClose} hitSlop={12} style={f.closeBtn}><Text style={f.closeTxt}>×</Text></Pressable>
           </View>
-          <View style={f.scrollWrap}>
-            {/* Pads by the pinned footer (KeyboardSheet: height + inset + gap, c512b68). */}
-            <ScrollView style={f.flex} contentContainerStyle={{ paddingBottom: contentPaddingBottom }} onContentSizeChange={(_w, h) => setContentH(h)} keyboardShouldPersistTaps="handled">
-              {children}
-            </ScrollView>
-            <View style={f.footer} onLayout={onFooterLayout}>{footer}</View>
-          </View>
+          <Text style={f.subtitle}>{subtitle}</Text>
+        </View>
+        <View style={f.scrollWrap}>
+          {/* Pads by the pinned footer (KeyboardSheet: height + inset + gap, c512b68). */}
+          <ScrollView {...reveal.scrollProps} style={f.flex} contentContainerStyle={{ paddingBottom: contentPaddingBottom }} onContentSizeChange={(_w, h) => setContentH(h)} keyboardShouldPersistTaps="handled">
+            {children}
+          </ScrollView>
+          <View style={f.footer} onLayout={(e) => { onFooterLayout(e); reveal.onFooterLayout(e); }}>{footer}</View>
         </View>
       </View>
       )}
@@ -463,8 +462,6 @@ const s = StyleSheet.create({
 });
 
 const f = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
-  overlayTap: { flex: 1 },
   flex: { flex: 1 },
   sheet: { backgroundColor: C.card, borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl, paddingHorizontal: 16, paddingTop: 16 },
   handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: C.line, alignSelf: 'center', marginBottom: 14 },

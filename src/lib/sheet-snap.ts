@@ -32,3 +32,32 @@ export function pickSheetHeight(neededPx: number, windowPx: number, itemCount: n
   }
   return snaps.find((h) => h >= neededPx) ?? snaps[snaps.length - 1];
 }
+
+/** Space kept between a revealed field and the edge it would otherwise touch. */
+export const REVEAL_GAP = 16;
+
+/**
+ * Where a sheet's list should scroll so a focused field is visible, or null when
+ * it already is. All values are in the list's content coordinates (px):
+ *   fieldY, fieldH  the field's top and height inside the scroll content
+ *   offsetY         current scroll offset
+ *   viewportH       the scroll view's visible height (already shrunk by the keyboard)
+ *   footerOverlap   how much of the bottom of that frame a pinned footer covers
+ * Scrolls the least that shows the whole field with REVEAL_GAP to spare: down
+ * if it is below the visible band (above the footer), up if it is above it.
+ */
+export function revealOffset(p: {
+  fieldY: number; fieldH: number; offsetY: number; viewportH: number; footerOverlap: number;
+}): number | null {
+  const visibleH = p.viewportH - p.footerOverlap;
+  if (visibleH <= 0) return null;
+  const top = p.offsetY;
+  const bottom = p.offsetY + visibleH;
+  if (p.fieldY + p.fieldH + REVEAL_GAP > bottom) {
+    // Below (or partly under the footer): bring its bottom up — but never so
+    // far that a field taller than the band loses its own top.
+    return Math.max(0, Math.min(p.fieldY - REVEAL_GAP, p.fieldY + p.fieldH + REVEAL_GAP - visibleH));
+  }
+  if (p.fieldY - REVEAL_GAP < top) return Math.max(0, p.fieldY - REVEAL_GAP);
+  return null;
+}

@@ -998,79 +998,77 @@ function EditLogBody({ entry, onClose, onSaved }: {
   }
 
   return (
-    <Pressable style={es.overlay} onPress={onClose}>
-      <Pressable style={es.sheet} onPress={() => undefined}>
-        <View style={es.handle} />
-        <View style={es.headerRow}>
-          <Text style={es.title} numberOfLines={1}>{entry.name}</Text>
-          <Pressable onPress={onClose} hitSlop={12} style={es.closeBtn}>
-            <Text style={es.closeTxt}>×</Text>
-          </Pressable>
-        </View>
+    <View style={es.sheet}>
+      <View style={es.handle} />
+      <View style={es.headerRow}>
+        <Text style={es.title} numberOfLines={1}>{entry.name}</Text>
+        <Pressable onPress={onClose} hitSlop={12} style={es.closeBtn}>
+          <Text style={es.closeTxt}>×</Text>
+        </Pressable>
+      </View>
 
-        {hasQty ? (
-          <View style={es.fieldRow}>
-            <Text style={es.fieldLabel}>Amount</Text>
-            <View style={es.amtGroup}>
-              <Pressable
-                style={[es.stepBtn, qty <= minA && es.stepDim]}
-                onPress={() => applyQty(qty - step)}
-                disabled={qty <= minA}
-                hitSlop={8}
-              >
-                <Text style={[es.stepTxt, qty <= minA && es.stepTxtDim]}>−</Text>
-              </Pressable>
-              <TextInput
-                style={es.numInput}
-                value={qtyDraft}
-                onChangeText={(t) => setQtyDraft(isPiece ? t.replace(/[^0-9.]/g, '') : t.replace(/[^0-9]/g, ''))}
-                onBlur={commitQty}
-                onSubmitEditing={commitQty}
-                keyboardType={isPiece ? 'decimal-pad' : 'number-pad'}
-                returnKeyType="done"
-                maxLength={6}
-                selectTextOnFocus
-              />
-              <Pressable
-                style={[es.stepBtn, qty >= maxA && es.stepDim]}
-                onPress={() => applyQty(qty + step)}
-                disabled={qty >= maxA}
-                hitSlop={8}
-              >
-                <Text style={[es.stepTxt, qty >= maxA && es.stepTxtDim]}>+</Text>
-              </Pressable>
-              <Text style={es.unit}>{unitLabel}</Text>
-            </View>
-          </View>
-        ) : null}
-
+      {hasQty ? (
         <View style={es.fieldRow}>
-          <Text style={es.fieldLabel}>Calories</Text>
-          <View style={es.kcalGroup}>
+          <Text style={es.fieldLabel}>Amount</Text>
+          <View style={es.amtGroup}>
+            <Pressable
+              style={[es.stepBtn, qty <= minA && es.stepDim]}
+              onPress={() => applyQty(qty - step)}
+              disabled={qty <= minA}
+              hitSlop={8}
+            >
+              <Text style={[es.stepTxt, qty <= minA && es.stepTxtDim]}>−</Text>
+            </Pressable>
             <TextInput
               style={es.numInput}
-              value={kcalDraft}
-              onChangeText={(t) => setKcalDraft(t.replace(/[^0-9]/g, ''))}
-              keyboardType="number-pad"
+              value={qtyDraft}
+              onChangeText={(t) => setQtyDraft(isPiece ? t.replace(/[^0-9.]/g, '') : t.replace(/[^0-9]/g, ''))}
+              onBlur={commitQty}
+              onSubmitEditing={commitQty}
+              keyboardType={isPiece ? 'decimal-pad' : 'number-pad'}
               returnKeyType="done"
-              maxLength={5}
+              maxLength={6}
               selectTextOnFocus
             />
-            <Text style={es.unit}>kcal</Text>
+            <Pressable
+              style={[es.stepBtn, qty >= maxA && es.stepDim]}
+              onPress={() => applyQty(qty + step)}
+              disabled={qty >= maxA}
+              hitSlop={8}
+            >
+              <Text style={[es.stepTxt, qty >= maxA && es.stepTxtDim]}>+</Text>
+            </Pressable>
+            <Text style={es.unit}>{unitLabel}</Text>
           </View>
         </View>
+      ) : null}
 
-        <Text style={es.hint}>
-          {hasQty ? 'Calories & macros scale with the amount.' : 'Macros scale with the calories.'}
-        </Text>
+      <View style={es.fieldRow}>
+        <Text style={es.fieldLabel}>Calories</Text>
+        <View style={es.kcalGroup}>
+          <TextInput
+            style={es.numInput}
+            value={kcalDraft}
+            onChangeText={(t) => setKcalDraft(t.replace(/[^0-9]/g, ''))}
+            keyboardType="number-pad"
+            returnKeyType="done"
+            maxLength={5}
+            selectTextOnFocus
+          />
+          <Text style={es.unit}>kcal</Text>
+        </View>
+      </View>
 
-        <Pressable style={[es.saveBtn, saving && es.saveDim]} onPress={handleSave} disabled={saving}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={es.saveTxt}>Save changes</Text>}
-        </Pressable>
+      <Text style={es.hint}>
+        {hasQty ? 'Calories & macros scale with the amount.' : 'Macros scale with the calories.'}
+      </Text>
 
-        <FavoriteToggle entry={entry} />
+      <Pressable style={[es.saveBtn, saving && es.saveDim]} onPress={handleSave} disabled={saving}>
+        {saving ? <ActivityIndicator color="#fff" /> : <Text style={es.saveTxt}>Save changes</Text>}
       </Pressable>
-    </Pressable>
+
+      <FavoriteToggle entry={entry} />
+    </View>
   );
 }
 
@@ -1115,7 +1113,6 @@ function FavoriteToggle({ entry }: { entry: TodayEntry }) {
 }
 
 const es = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: C.card,
     borderTopLeftRadius: Radius.xl,

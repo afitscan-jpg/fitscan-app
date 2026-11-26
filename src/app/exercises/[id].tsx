@@ -481,40 +481,37 @@ function LogSheet({
   }
 
   return (
-    <Pressable style={ls.overlay} onPress={onClose}>
-      <Pressable style={ls.sheet} onPress={() => undefined}>
-        <View style={ls.handle} />
-        <View style={ls.headerRow}>
-          <Text style={ls.title} numberOfLines={1}>{exercise.name}</Text>
-          <Pressable onPress={onClose} hitSlop={12} style={ls.closeBtn}>
-            <Text style={ls.closeTxt}>×</Text>
-          </Pressable>
-        </View>
-        <Text style={ls.subtitle}>{isCardio ? 'Log your effort' : 'Log your set'}</Text>
+    <View style={ls.sheet}>
+      <View style={ls.handle} />
+      <View style={ls.headerRow}>
+        <Text style={ls.title} numberOfLines={1}>{exercise.name}</Text>
+        <Pressable onPress={onClose} hitSlop={12} style={ls.closeBtn}>
+          <Text style={ls.closeTxt}>×</Text>
+        </Pressable>
+      </View>
+      <Text style={ls.subtitle}>{isCardio ? 'Log your effort' : 'Log your set'}</Text>
 
-        {isCardio ? (
-          <>
-            <NumberField label="Duration" unit="min" value={duration} onChange={setDuration} step={5} min={0} max={600} decimal />
-            <NumberField label="Distance" unit="km" value={distance} onChange={setDistance} step={0.5} min={0} max={200} decimal />
-          </>
-        ) : (
-          <>
-            <NumberField label="Sets" value={sets} onChange={setSets} step={1} min={0} max={50} />
-            <NumberField label="Reps" value={reps} onChange={setReps} step={1} min={0} max={100} />
-            <NumberField label="Weight" unit="kg" value={weight} onChange={setWeight} step={2.5} min={0} max={500} decimal />
-          </>
-        )}
+      {isCardio ? (
+        <>
+          <NumberField label="Duration" unit="min" value={duration} onChange={setDuration} step={5} min={0} max={600} decimal />
+          <NumberField label="Distance" unit="km" value={distance} onChange={setDistance} step={0.5} min={0} max={200} decimal />
+        </>
+      ) : (
+        <>
+          <NumberField label="Sets" value={sets} onChange={setSets} step={1} min={0} max={50} />
+          <NumberField label="Reps" value={reps} onChange={setReps} step={1} min={0} max={100} />
+          <NumberField label="Weight" unit="kg" value={weight} onChange={setWeight} step={2.5} min={0} max={500} decimal />
+        </>
+      )}
 
-        <AnimatedPressable style={[ls.saveBtn, saving && ls.saveDim]} onPress={handleSave} disabled={saving}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={ls.saveTxt}>Save</Text>}
-        </AnimatedPressable>
-      </Pressable>
-    </Pressable>
+      <AnimatedPressable style={[ls.saveBtn, saving && ls.saveDim]} onPress={handleSave} disabled={saving}>
+        {saving ? <ActivityIndicator color="#fff" /> : <Text style={ls.saveTxt}>Save</Text>}
+      </AnimatedPressable>
+    </View>
   );
 }
 
 const ls = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: C.card,
     borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl,

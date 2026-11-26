@@ -269,49 +269,47 @@ function LogWeightSheet({ current, onClose, onSaved }: {
   }
 
   return (
-    <Pressable style={sh.overlay} onPress={onClose}>
-      <Pressable style={sh.sheet} onPress={() => undefined}>
-        <View style={sh.handle} />
-        <View style={sh.headerRow}>
-          <Text style={sh.title}>Log weight</Text>
-          <Pressable onPress={onClose} hitSlop={12} style={sh.closeBtn}>
-            <Text style={sh.closeTxt}>×</Text>
-          </Pressable>
-        </View>
-
-        <Text style={sh.hint}>Today · {longDate(todayStr())}</Text>
-
-        <View style={sh.weightRow}>
-          <TextInput
-            style={sh.weightInput}
-            value={draft}
-            onChangeText={(t) => setDraft(t.replace(/[^0-9.]/g, ''))}
-            keyboardType="decimal-pad"
-            placeholder="0.0"
-            placeholderTextColor={C.inkDim}
-            returnKeyType="done"
-            maxLength={6}
-            selectTextOnFocus
-            autoFocus
-          />
-          <Text style={sh.unit}>kg</Text>
-        </View>
-
-        <TextInput
-          style={sh.noteInput}
-          value={note}
-          onChangeText={setNote}
-          placeholder="Add a note (optional)"
-          placeholderTextColor={C.inkDim}
-          maxLength={120}
-          returnKeyType="done"
-        />
-
-        <Pressable style={[sh.saveBtn, saving && sh.saveDim]} onPress={handleSave} disabled={saving}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={sh.saveTxt}>Save weigh-in</Text>}
+    <View style={sh.sheet}>
+      <View style={sh.handle} />
+      <View style={sh.headerRow}>
+        <Text style={sh.title}>Log weight</Text>
+        <Pressable onPress={onClose} hitSlop={12} style={sh.closeBtn}>
+          <Text style={sh.closeTxt}>×</Text>
         </Pressable>
+      </View>
+
+      <Text style={sh.hint}>Today · {longDate(todayStr())}</Text>
+
+      <View style={sh.weightRow}>
+        <TextInput
+          style={sh.weightInput}
+          value={draft}
+          onChangeText={(t) => setDraft(t.replace(/[^0-9.]/g, ''))}
+          keyboardType="decimal-pad"
+          placeholder="0.0"
+          placeholderTextColor={C.inkDim}
+          returnKeyType="done"
+          maxLength={6}
+          selectTextOnFocus
+          autoFocus
+        />
+        <Text style={sh.unit}>kg</Text>
+      </View>
+
+      <TextInput
+        style={sh.noteInput}
+        value={note}
+        onChangeText={setNote}
+        placeholder="Add a note (optional)"
+        placeholderTextColor={C.inkDim}
+        maxLength={120}
+        returnKeyType="done"
+      />
+
+      <Pressable style={[sh.saveBtn, saving && sh.saveDim]} onPress={handleSave} disabled={saving}>
+        {saving ? <ActivityIndicator color="#fff" /> : <Text style={sh.saveTxt}>Save weigh-in</Text>}
       </Pressable>
-    </Pressable>
+    </View>
   );
 }
 
@@ -575,39 +573,37 @@ function TargetWeightSheet({ current, onClose, onSaved }: {
   }
 
   return (
-    <Pressable style={sh.overlay} onPress={onClose}>
-      <Pressable style={sh.sheet} onPress={() => undefined}>
-        <View style={sh.handle} />
-        <View style={sh.headerRow}>
-          <Text style={sh.title}>Goal weight</Text>
-          <Pressable onPress={onClose} hitSlop={12} style={sh.closeBtn}>
-            <Text style={sh.closeTxt}>×</Text>
-          </Pressable>
-        </View>
-
-        <Text style={sh.hint}>Your target — the chart marks it with a dashed line.</Text>
-
-        <View style={sh.weightRow}>
-          <TextInput
-            style={sh.weightInput}
-            value={draft}
-            onChangeText={(t) => setDraft(t.replace(/[^0-9.]/g, ''))}
-            keyboardType="decimal-pad"
-            placeholder="0.0"
-            placeholderTextColor={C.inkDim}
-            returnKeyType="done"
-            maxLength={6}
-            selectTextOnFocus
-            autoFocus
-          />
-          <Text style={sh.unit}>kg</Text>
-        </View>
-
-        <Pressable style={[sh.saveBtn, saving && sh.saveDim]} onPress={handleSave} disabled={saving}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={sh.saveTxt}>Save goal</Text>}
+    <View style={sh.sheet}>
+      <View style={sh.handle} />
+      <View style={sh.headerRow}>
+        <Text style={sh.title}>Goal weight</Text>
+        <Pressable onPress={onClose} hitSlop={12} style={sh.closeBtn}>
+          <Text style={sh.closeTxt}>×</Text>
         </Pressable>
+      </View>
+
+      <Text style={sh.hint}>Your target — the chart marks it with a dashed line.</Text>
+
+      <View style={sh.weightRow}>
+        <TextInput
+          style={sh.weightInput}
+          value={draft}
+          onChangeText={(t) => setDraft(t.replace(/[^0-9.]/g, ''))}
+          keyboardType="decimal-pad"
+          placeholder="0.0"
+          placeholderTextColor={C.inkDim}
+          returnKeyType="done"
+          maxLength={6}
+          selectTextOnFocus
+          autoFocus
+        />
+        <Text style={sh.unit}>kg</Text>
+      </View>
+
+      <Pressable style={[sh.saveBtn, saving && sh.saveDim]} onPress={handleSave} disabled={saving}>
+        {saving ? <ActivityIndicator color="#fff" /> : <Text style={sh.saveTxt}>Save goal</Text>}
       </Pressable>
-    </Pressable>
+    </View>
   );
 }
 
@@ -731,7 +727,6 @@ const s = StyleSheet.create({
 // ─── Sheet styles ─────────────────────────────────────────────────────────────
 
 const sh = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: C.card,
     borderTopLeftRadius: Radius.xl,

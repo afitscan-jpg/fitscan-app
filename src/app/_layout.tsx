@@ -23,6 +23,7 @@ import { ToastProvider } from '@/components/toast';
 import { SplashSting } from '@/components/splash-sting';
 import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
 import { C, Fonts, Radius } from '@/constants/theme';
+import { initBilling } from '@/lib/billing';
 import { getProfile, readProfileCache } from '@/lib/db';
 import { launchState, type LaunchState } from '@/lib/launch-state';
 import { initFeedback } from '@/lib/feedback';
@@ -75,6 +76,8 @@ export default function RootLayout() {
     let sessionUserId: string | null = null;
     try {
       sessionUserId = await ensureSession();
+      // RevenueCat as this Supabase user; a no-op without the key. Fire-and-forget.
+      void initBilling(sessionUserId);
       const profile = await getProfile();
       return launchState({ fetched: true, profile, cached: null, sessionUserId });
     } catch (e) {

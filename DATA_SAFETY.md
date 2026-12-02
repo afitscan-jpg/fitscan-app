@@ -7,7 +7,7 @@ privacy page in backend `pages_router.py`, which must stay in step with this for
 
 Play's definitions, applied: "collected" = sent off the device to us or a
 processor; "shared" = sent to a third party that is not our processor. OpenAI,
-Supabase and Render act as processors on our behalf, so nothing is declared as
+Supabase, Render and RevenueCat act as processors on our behalf, so nothing is declared as
 "shared" with a third party. Play requires processor transfers to be covered by
 the "collected" disclosure, which this does.
 
@@ -79,11 +79,21 @@ Not collected (no advertising ID, no device ID; Supabase user id is declared und
   performance → Diagnostics, collected, not shared, for analytics) into this form.
   NOT VERIFIED here: no network capture of the scanner was made.
 - **Google Play in-app review** (`expo-store-review`): the rating flow is Google Play's.
+- **RevenueCat** (`react-native-purchases` 11.0.3, added on `billing-v1`) talks to Google Play
+  Billing on the phone and sends purchase data to RevenueCat's servers (Purchase history
+  above). It is configured with the Supabase user id; it is not given the email, health
+  data or logs. Adds `com.android.vending.BILLING` to the manifest.
 
 ### Reminders
 Local notifications only (`expo-notifications`, scheduled on the device from the user's own settings). No push token, no server involvement; nothing to declare. Disclosed in the privacy policy under "What stays on your phone".
 
-### Location, Financial info, Contacts, Calendar, Files and docs, Web browsing
+### Financial info
+| Type | C/S | Required? | Purposes | Notes |
+|---|---|---|---|---|
+| Purchase history | C | Optional | App functionality, Account management | Only if the user subscribes to Premium (`billing.ts`, `react-native-purchases`). RevenueCat (our processor) receives the Google Play purchase token, product id, purchase/expiry times and the Supabase user id as its app user id; our server stores subscription status and expiry (`entitlements`) and each RevenueCat event (`revenuecat_events`, deleted with the account). **Payment details (card, UPI) never reach us or RevenueCat** — Google Play takes the payment |
+| Credit/debit card or bank account, credit score, other financial info | — | | | Not collected (Google Play handles payment) |
+
+### Location, Contacts, Calendar, Files and docs, Web browsing
 Not collected. Country comes from the phone's region setting or the user's choice in Settings; it is a profile field (Health info / Personalisation), not location data.
 
 ## Section 3 — Data usage and handling, per type
@@ -96,6 +106,7 @@ For every type marked C above:
 
 ## Section 4 — Deletion and retention (for the policy text and the account-deletion URL field)
 
+- Deleting the account does **not** cancel a Google Play subscription; the app warns about this in the delete confirmation and offers "Manage subscription". RevenueCat keeps its purchase records under the (now deleted) user id per its own retention.
 - In app: Settings → Delete account → `DELETE /me` removes profile, food/weight/water/exercise logs, favourites, saved meals, custom foods, recipes, plans, summaries, usage counts; the auth user is deleted; the app reports which of 200 deleted / 502 not deleted / 503 unconfirmed / 500 data left behind actually happened.
 - Web: https://calibreta.fit/delete-account describes the in-app path and an email fallback (afitscan@gmail.com).
 - Retention: until deletion. Server logs expire on Render's schedule. OpenAI: up to 30 days abuse-monitoring retention, no training on API data (their stated policy).
@@ -113,11 +124,13 @@ Every third party that receives data, and what:
 | Render | every API request; request logs | — |
 | Google (speech service on the phone) | dictation audio, may be processed on Google's servers | the phone's recogniser, not our code |
 | Google (ML Kit / Play services) | barcode-scanner usage metrics, per Google | on-device SDK |
-| Google Play | in-app review prompt | on-device SDK |
+| Google Play | in-app review prompt; Premium subscription payment (Google takes the payment) | on-device SDK |
+| RevenueCat | subscription purchase records (purchase token, product, dates) and the Supabase user id; webhook events back to our server | on-device SDK + server |
 
 Not sent anywhere: progress photos (device only), reminders (scheduled on the device),
 USDA / CoFID / IFCT (bundled reference data, nothing is sent to them). No analytics,
-crash-reporting, advertising or push SDK is in the build (`package.json`).
+crash-reporting, advertising or push SDK is in the build (`package.json`); the only
+third-party SDK besides Google's that sends data off the phone is RevenueCat (subscriptions).
 
 ## Keep in step
 

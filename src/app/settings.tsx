@@ -23,6 +23,7 @@ import { isFeedbackEnabled, setFeedbackEnabled, tap } from '@/lib/feedback';
 import { getEntitlement, trialDaysLeft, type Entitlement } from '@/lib/entitlement';
 import { deleteAccount, resetDeviceAfterDeletion } from '@/lib/account-delete';
 import { getAuthState, type AuthState } from '@/lib/auth';
+import { billingAvailable, openManageSubscription, storeHasPremium } from '@/lib/billing';
 import { openLegal, PRIVACY_URL, TERMS_URL } from '@/lib/legal';
 import { ensureSession, supabase } from '@/lib/supabase';
 
@@ -87,6 +88,9 @@ function Row({ label, value, first }: { label: string; value: string; first?: bo
 export default function SettingsScreen() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [ent, setEnt]         = useState<Entitlement | null>(null);
+  // Google Play's view (this Google account holds premium), so Manage
+  // subscription and the delete warning show even while the server catches up.
+  const [storePremium, setStorePremium] = useState(false);
   const [auth, setAuth]       = useState<AuthState | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy]       = useState(false);
@@ -119,14 +123,18 @@ export default function SettingsScreen() {
       .then(setProfile)
       .catch(() => {})
       .finally(() => setLoading(false));
-    getEntitlement().then(setEnt).catch(() => {});
   }, []);
 
   // Auth state on focus, so the account card reflects a create/sign-in that
-  // happened on the /account screen we just returned from.
+  // happened on the /account screen we just returned from; the plan too, so a
+  // purchase on /premium shows on return.
   useFocusEffect(useCallback(() => {
     getAuthState().then(setAuth).catch(() => {});
+    getEntitlement().then((e) => { if (e) setEnt(e); }).catch(() => {});
+    if (billingAvailable()) void storeHasPremium().then((v) => setStorePremium(v === true));
   }, []));
+
+  const subscribed = ent?.status === 'premium' || storePremium;
 
   function handleRestartSetup() {
     Alert.alert(
@@ -168,7 +176,10 @@ export default function SettingsScreen() {
         (anon
           ? "what you've logged stays stored under your old anonymous id, just no longer visible here."
           : 'your account and its logs stay exactly as they are; sign in again to see them.') +
-        (anon ? '\n\nTo erase it for good, use "Delete all my data" instead.' : '\n\nTo erase it for good, use "Delete account" instead.'),
+        (anon ? '\n\nTo erase it for good, use "Delete all my data" instead.' : '\n\nTo erase it for good, use "Delete account" instead.') +
+        (subscribed
+          ? '\n\nYour Premium subscription stays with this profile. On the new one, open Premium and tap "Restore purchases" to bring it over.'
+          : ''),
       [
         { text: 'Cancel', style: 'cancel' },
         { text: anon ? 'Delete all my data instead' : 'Delete account instead', onPress: () => handleDeleteAccount() },
@@ -203,9 +214,15 @@ export default function SettingsScreen() {
       (anon
         ? "This permanently deletes everything you've logged. There is no undo."
         : 'This deletes your account and every log permanently. There is no undo.') +
-        "\n\nWe'll tell you whether it worked. If it can't be completed, nothing is deleted.",
+        "\n\nWe'll tell you whether it worked. If it can't be completed, nothing is deleted." +
+        (subscribed
+          ? '\n\nThis does NOT cancel your Google Play subscription — you would keep being charged. Cancel it first under "Manage subscription".'
+          : ''),
       [
         { text: 'Cancel', style: 'cancel' },
+        ...(subscribed
+          ? [{ text: 'Manage subscription', onPress: () => void openManageSubscription() }]
+          : []),
         {
           text: 'Delete permanently',
           style: 'destructive',
@@ -342,6 +359,19 @@ export default function SettingsScreen() {
                 </View>
                 <Icon name="arrow" color={C.inkDim} size={18} strokeWidth={2} />
               </Pressable>
+              {subscribed ? (
+                <Pressable
+                  style={({ pressed }) => [s.actionBtn, s.linkRow, pressed && s.pressed]}
+                  onPress={() => void openManageSubscription()}
+                  accessibilityRole="button"
+                >
+                  <View style={s.linkText}>
+                    <Text style={s.actionText}>Manage subscription</Text>
+                    <Text style={s.actionSub}>Cancel or change payment in Google Play</Text>
+                  </View>
+                  <Icon name="arrow" color={C.inkDim} size={18} strokeWidth={2} />
+                </Pressable>
+              ) : null}
 
               <Text style={s.eyebrow}>Tracking</Text>
               <Pressable

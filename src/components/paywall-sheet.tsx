@@ -1,9 +1,11 @@
 import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
 import { C, Fonts, Radius, Shadow } from '@/constants/theme';
 import type { PaywallError } from '@/lib/api';
+import { billingAvailable, loadOffer } from '@/lib/billing';
 
 // Friendly name for the premium feature that was gated.
 function featureLabel(feature?: string): string {
@@ -15,7 +17,9 @@ function featureLabel(feature?: string): string {
 /**
  * Bottom sheet shown when a PaywallError is caught. Controlled by the parent:
  * pass the caught error (or null to hide). "Go Premium" routes to the premium
- * screen; no purchase is faked here (real billing is Phase 3).
+ * screen, where the purchase happens; the store price is shown here when
+ * Google Play has given it. The backdrop is a sibling of the sheet, never a
+ * Pressable wrapping it (the sheet-scroll bug class, closed test 2026-11-26).
  */
 export function PaywallSheet({
   error,
@@ -26,6 +30,13 @@ export function PaywallSheet({
 }) {
   const visible = error != null;
   const mode = error?.kind ?? 'limit';
+  const [price, setPrice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!visible || !billingAvailable()) return;
+    let alive = true;
+    void loadOffer().then((o) => { if (alive && o) setPrice(o.priceString); });
+    return () => { alive = false; };
+  }, [visible]);
 
   const title =
     mode === 'limit' ? "You've used today's 3 free AI logs" : 'Premium feature';
@@ -41,16 +52,18 @@ export function PaywallSheet({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={s.overlay} onPress={onClose}>
-        <Pressable style={s.sheet} onPress={() => undefined}>
-          <View style={s.handle} />
+      <View style={s.overlay}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+        <View style={s.sheet}>
+          <View style={s.handle} accessible={false} importantForAccessibility="no" />
 
           <View style={s.iconWrap}>
             <Icon name="spark" color={C.greenInk} size={22} strokeWidth={1.8} />
           </View>
 
           <Text style={s.title}>{title}</Text>
-          <Text style={s.body}>{body}</Text>
+          <Text style={[s.body, price ? s.bodyTight : null]}>{body}</Text>
+          {price ? <Text style={s.price}>{price} / month · cancel any time</Text> : null}
 
           <Pressable style={s.primary} onPress={goPremium}>
             <Text style={s.primaryText}>Go Premium →</Text>
@@ -58,8 +71,8 @@ export function PaywallSheet({
           <Pressable style={s.secondary} onPress={onClose} hitSlop={8}>
             <Text style={s.secondaryText}>Maybe later</Text>
           </Pressable>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }
@@ -107,6 +120,8 @@ const s = StyleSheet.create({
     marginBottom: 22,
     paddingHorizontal: 6,
   },
+  bodyTight: { marginBottom: 8 },
+  price: { fontFamily: Fonts?.bodySemi ?? 'system', fontSize: 13, fontWeight: '600', color: C.greenInk, marginBottom: 18 },
   primary: {
     alignSelf: 'stretch',
     backgroundColor: C.green,
